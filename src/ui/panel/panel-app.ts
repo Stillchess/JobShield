@@ -14,19 +14,30 @@ export interface ControlPanelDependencies {
   store: LocalStore;
   restoreController: RestoreController;
   whitelistManager: WhitelistManager;
-  getAssessments?: () => Promise<{ connected: boolean; items: JobDiscoveryAssessment[] }> | { connected: boolean; items: JobDiscoveryAssessment[] };
+  getAssessments?: () =>
+    | Promise<{ connected: boolean; items: JobDiscoveryAssessment[] }>
+    | { connected: boolean; items: JobDiscoveryAssessment[] };
   initialTab?: PanelTabId;
+  hydrateErrorMessage?: string | null;
+}
+
+export interface ControlPanelHandle {
+  switchTab: (tab: PanelTabId) => Promise<void>;
+  refresh: () => Promise<void>;
+  unmount: () => void;
 }
 
 /**
  * 统一挂载三大 UI 功能区的控制中心组件（同时支持扩展 Popup 与页面内 Shadow DOM 抽屉复用）
+ * 严格管理 store.subscribe 生命周期：unmount 时彻底取消订阅并清理状态
  */
 export function mountControlPanel(
   rootContainer: HTMLElement,
   deps: ControlPanelDependencies
-): { switchTab: (tab: PanelTabId) => Promise<void>; refresh: () => Promise<void> } {
+): ControlPanelHandle {
   const doc = rootContainer.ownerDocument ?? document;
   let activeTab: PanelTabId = deps.initialTab ?? 'filter-settings';
+  let unmounted = false;
 
   rootContainer.innerHTML = '';
 
@@ -41,11 +52,20 @@ export function mountControlPanel(
   header.className = 'js-panel-header';
   header.innerHTML = `
     <div>
-      <div class="js-brand">🛡️ JobShield 智能求职防护与优质岗位发现</div>
-      <div class="js-brand-sub">Balanced Mode V1.0 · 纯本地评估 · 可解释 · 可恢复 · 真实可见岗位边界</div>
+      <div class="js-brand">🛡️ JobShield 求职安全卫士</div>
+      <div class="js-brand-sub">一次配置偏好 · 后台自动防诈与高亮优质岗位 · 纯本地处理</div>
     </div>
   `;
   shell.appendChild(header);
+
+  if (deps.hydrateErrorMessage) {
+    const errBanner = doc.createElement('div');
+    errBanner.className = 'js-risk-alert';
+    errBanner.setAttribute('data-testid', 'panel-hydrate-error');
+    errBanner.style.marginBottom = '10px';
+    errBanner.textContent = `⚠️ 本地配置读取异常：${deps.hydrateErrorMessage}`;
+    shell.appendChild(errBanner);
+  }
 
   const tabsBar = doc.createElement('nav');
   tabsBar.className = 'js-tabs';
@@ -61,15 +81,15 @@ export function mountControlPanel(
     const tabDefs: Array<{ id: PanelTabId; label: string }> = [
       {
         id: 'filter-settings',
-        label: `1. 自动拦截设置 (${settings.enabled ? '开启' : '已暂停'})`
+        label: `1. 自动拦截 (${settings.enabled ? '开启' : '暂停'})`
       },
       {
         id: 'hidden-records',
-        label: `2. 已隐藏内容管理 (${hiddenCount})`
+        label: `2. 已隐藏 (${hiddenCount})`
       },
       {
         id: 'job-discovery',
-        label: '3. 优质岗位发现与排序'
+        label: '3. 求职偏好与发现'
       }
     ];
 
@@ -87,6 +107,7 @@ export function mountControlPanel(
   };
 
   const renderActiveBody = async () => {
+    if (unmounted) return;
     renderTabsHeader();
     if (activeTab === 'filter-settings') {
       renderFilterSettingsTab(tabContent, deps.store);
@@ -101,6 +122,7 @@ export function mountControlPanel(
       const res = deps.getAssessments
         ? await deps.getAssessments()
         : { connected: false, items: [] };
+      if (unmounted || activeTab !== 'job-discovery') return;
       renderJobDiscoveryTab(tabContent, deps.store, res.items, {
         isBossPageConnected: res.connected
       });
@@ -108,6 +130,10 @@ export function mountControlPanel(
   };
 
   const switchTab = async (tab: PanelTabId) => {
+    if (unmounted) return;
+    if (activeTab !== tab) {
+      tabContent.innerHTML = '';
+    }
     activeTab = tab;
     await renderActiveBody();
   };
@@ -116,15 +142,25 @@ export function mountControlPanel(
   shell.appendChild(tabContent);
   rootContainer.appendChild(shell);
 
-  deps.store.subscribe(() => {
-    void renderActiveBody();
+  const unsubscribeStore = deps.store.subscribe(() => {
+    if (!unmounted) {
+      void renderActiveBody();
+    }
   });
+
+  const unmount = () => {
+    if (unmounted) return;
+    unmounted = true;
+    unsubscribeStore();
+    rootContainer.innerHTML = '';
+  };
 
   void renderActiveBody();
 
   return {
     switchTab,
-    refresh: renderActiveBody
+    refresh: renderActiveBody,
+    unmount
   };
 }
 
@@ -171,13 +207,41 @@ if (typeof document !== 'undefined') {
     const hideController = new HideController();
     const restoreController = new RestoreController(store, hideController, whitelistManager);
 
-    void store.hydrate().then(() => {
-      mountControlPanel(popupRoot, {
-        store,
-        restoreController,
-        whitelistManager,
-        getAssessments: queryActiveTabAssessments
+    void store
+      .hydrate()
+      .then(() => {
+        const handle = mountControlPanel(popupRoot, {
+          store,
+          restoreController,
+          whitelistManager,
+          getAssessments: queryActiveTabAssessments
+        });
+        window.addEventListener(
+          'pagehide',
+          () => {
+            handle.unmount();
+            store.dispose();
+          },
+          { once: true }
+        );
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        const handle = mountControlPanel(popupRoot, {
+          store,
+          restoreController,
+          whitelistManager,
+          getAssessments: queryActiveTabAssessments,
+          hydrateErrorMessage: msg
+        });
+        window.addEventListener(
+          'pagehide',
+          () => {
+            handle.unmount();
+            store.dispose();
+          },
+          { once: true }
+        );
       });
-    });
   }
 }

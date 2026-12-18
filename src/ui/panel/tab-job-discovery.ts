@@ -1,7 +1,9 @@
 import type {
+  EmploymentType,
   JobDiscoveryAssessment,
   SortMode,
-  WorkType
+  UserPreferences,
+  WorkArrangement
 } from '../../types/discovery';
 import { LocalStore } from '../../core/storage/local-store';
 import {
@@ -9,8 +11,10 @@ import {
   sortJobAssessments
 } from '../../features/discovery/job-ranking';
 import {
-  formatWorkTypeLabel,
-  sanitizeUserPreferences
+  formatEmploymentTypeLabel,
+  formatWorkArrangementLabel,
+  sanitizeUserPreferences,
+  serializePreferencesForCompare
 } from '../../features/discovery/preference-model';
 
 function escapeHtml(raw: string): string {
@@ -36,52 +40,47 @@ const SORT_MODES: SortMode[] = [
   'low_risk_first'
 ];
 
-const WORK_TYPES: WorkType[] = ['full_time', 'part_time', 'internship', 'remote'];
+const EMPLOYMENT_TYPES: EmploymentType[] = ['full_time', 'part_time', 'internship'];
+const WORK_ARRANGEMENTS: WorkArrangement[] = ['onsite', 'remote', 'hybrid'];
 
-/**
- * UI 功能区 3：优质岗位发现与本地排序面板
- * - 明确区分岗位匹配度、信息完整度质量与风险评估（绝不仅展示单一总分）
- * - 支持全部 8 项偏好与自定义权重设置（未填项绝不擅自假设）
- * - 严格说明仅分析当前页面已加载的真实岗位，未加载或无权限数据明确提示无法获取
- */
-export function renderJobDiscoveryTab(
-  container: HTMLElement,
+function populateFormFromPreferences(form: HTMLFormElement, prefs: UserPreferences): void {
+  const setVal = (selector: string, val: string) => {
+    const el = form.querySelector<HTMLInputElement | HTMLSelectElement>(selector);
+    if (el) el.value = val;
+  };
+
+  setVal(
+    '[name="expectedSalaryMin"]',
+    prefs.expectedSalaryMin !== null ? String(prefs.expectedSalaryMin) : ''
+  );
+  setVal(
+    '[name="expectedSalaryMax"]',
+    prefs.expectedSalaryMax !== null ? String(prefs.expectedSalaryMax) : ''
+  );
+  setVal('[name="expectedCities"]', prefs.expectedCities.join('，'));
+  setVal('[name="targetRoles"]', prefs.targetRoles.join('，'));
+  setVal('[name="experienceRequirement"]', prefs.experienceRequirement ?? '');
+  setVal('[name="focusKeywords"]', prefs.focusKeywords.join('，'));
+  setVal('[name="excludedIndustries"]', prefs.excludedIndustries.join('，'));
+  setVal('[name="excludedKeywords"]', prefs.excludedKeywords.join('，'));
+
+  for (const et of EMPLOYMENT_TYPES) {
+    const cb = form.querySelector<HTMLInputElement>(`[name="employmentType_${et}"]`);
+    if (cb) cb.checked = prefs.employmentTypes.includes(et);
+  }
+  for (const wa of WORK_ARRANGEMENTS) {
+    const cb = form.querySelector<HTMLInputElement>(`[name="workArrangement_${wa}"]`);
+    if (cb) cb.checked = prefs.workArrangements.includes(wa);
+  }
+}
+
+function renderSortButtonGroup(
+  groupEl: HTMLElement,
+  doc: Document,
   store: LocalStore,
-  loadedAssessments: readonly JobDiscoveryAssessment[],
-  options?: { isBossPageConnected?: boolean }
+  sortMode: SortMode
 ): void {
-  const doc = container.ownerDocument ?? document;
-  const prefs = store.getUserPreferences();
-  const { sortMode } = store.getDiscoveryState();
-  const isBossConnected = options?.isBossPageConnected ?? true;
-
-  container.innerHTML = '';
-
-  // 1. 三分离安全说明与数据访问边界卡片
-  const noticeCard = doc.createElement('section');
-  noticeCard.className = 'js-card';
-  noticeCard.innerHTML = `
-    <div class="js-section-title">优质岗位发现与本地排序</div>
-    <div class="js-safety-banner" data-testid="discovery-separation-notice">
-      📌 核心说明：<strong>岗位匹配度</strong>、<strong>信息完整质量</strong>与<strong>风险评估</strong>三项指标严格独立计算。匹配度高绝不代表招聘安全，信息完整度高也不等同于企业可靠背书；命中诈骗风险的岗位仍会被优先提示或拦截。
-    </div>
-    <div class="js-hint" style="margin-top:6px;" data-testid="discovery-data-boundary-notice">
-      🔒 数据边界：仅对当前页面已正常加载的真实可见岗位进行本地评分与视觉重排，不调用未授权接口、不自动爬取翻页、绝不伪造推荐岗位。
-    </div>
-  `;
-  container.appendChild(noticeCard);
-
-  // 2. 本地排序切换区
-  const sortCard = doc.createElement('section');
-  sortCard.className = 'js-card';
-  sortCard.innerHTML = `
-    <div class="js-section-title">本地展示排序方式（不修改平台原始招聘数据）</div>
-  `;
-
-  const sortBtnGroup = doc.createElement('div');
-  sortBtnGroup.className = 'js-inline-actions';
-  sortBtnGroup.style.marginTop = '8px';
-
+  groupEl.innerHTML = '';
   for (const mode of SORT_MODES) {
     const btn = doc.createElement('button');
     btn.type = 'button';
@@ -89,172 +88,48 @@ export function renderJobDiscoveryTab(
     btn.setAttribute('data-testid', `sort-mode-${mode}`);
     btn.textContent = formatSortModeLabel(mode);
     btn.addEventListener('click', () => {
-      void store.updateDiscoveryState({ sortMode: mode });
+      void store.updateDiscoveryState({ sortMode: mode }).catch(() => {
+        // 状态错误由面板提示层统一感知
+      });
     });
-    sortBtnGroup.appendChild(btn);
+    groupEl.appendChild(btn);
   }
-  sortCard.appendChild(sortBtnGroup);
-  container.appendChild(sortCard);
+}
 
-  // 3. 用户求职偏好与动态权重表单
-  const prefCard = doc.createElement('section');
-  prefCard.className = 'js-card';
-  prefCard.innerHTML = `
-    <div class="js-section-title">岗位匹配偏好配置（未填写的维度不会擅自假设默认值）</div>
-  `;
-
-  const form = doc.createElement('form');
-  form.className = 'js-pref-form';
-  form.setAttribute('data-testid', 'preference-form');
-  form.innerHTML = `
-    <div class="js-form-grid">
-      <label class="js-field">
-        <span>期望月薪下限（K/月，可留空）</span>
-        <input type="number" min="0" step="1" name="expectedSalaryMin" data-testid="pref-salary-min"
-          value="${prefs.expectedSalaryMin !== null ? prefs.expectedSalaryMin : ''}" placeholder="未填写不假设" />
-      </label>
-      <label class="js-field">
-        <span>期望月薪上限（K/月，可留空）</span>
-        <input type="number" min="0" step="1" name="expectedSalaryMax" data-testid="pref-salary-max"
-          value="${prefs.expectedSalaryMax !== null ? prefs.expectedSalaryMax : ''}" placeholder="未填写不假设" />
-      </label>
-      <label class="js-field">
-        <span>期望城市（逗号分隔）</span>
-        <input type="text" name="expectedCities" data-testid="pref-cities"
-          value="${escapeHtml(prefs.expectedCities.join('，'))}" placeholder="如：杭州，上海" />
-      </label>
-      <label class="js-field">
-        <span>目标岗位（逗号分隔）</span>
-        <input type="text" name="targetRoles" data-testid="pref-roles"
-          value="${escapeHtml(prefs.targetRoles.join('，'))}" placeholder="如：前端开发，全栈工程师" />
-      </label>
-      <label class="js-field">
-        <span>经验要求</span>
-        <select name="experienceRequirement" data-testid="pref-experience">
-          <option value="" ${prefs.experienceRequirement === null ? 'selected' : ''}>未设置（不作假设）</option>
-          <option value="在校/应届" ${prefs.experienceRequirement === '在校/应届' ? 'selected' : ''}>在校/应届</option>
-          <option value="1-3年" ${prefs.experienceRequirement === '1-3年' ? 'selected' : ''}>1-3年</option>
-          <option value="3-5年" ${prefs.experienceRequirement === '3-5年' ? 'selected' : ''}>3-5年</option>
-          <option value="5-10年" ${prefs.experienceRequirement === '5-10年' ? 'selected' : ''}>5-10年</option>
-          <option value="经验不限" ${prefs.experienceRequirement === '经验不限' ? 'selected' : ''}>经验不限</option>
-        </select>
-      </label>
-      <label class="js-field">
-        <span>关注关键词/技能（逗号分隔）</span>
-        <input type="text" name="focusKeywords" data-testid="pref-focus-keywords"
-          value="${escapeHtml(prefs.focusKeywords.join('，'))}" placeholder="如：TypeScript，React，双休" />
-      </label>
-      <label class="js-field">
-        <span>排除行业（逗号分隔）</span>
-        <input type="text" name="excludedIndustries" data-testid="pref-excluded-industries"
-          value="${escapeHtml(prefs.excludedIndustries.join('，'))}" placeholder="如：外包，催收" />
-      </label>
-      <label class="js-field">
-        <span>排除关键词（逗号分隔）</span>
-        <input type="text" name="excludedKeywords" data-testid="pref-excluded-keywords"
-          value="${escapeHtml(prefs.excludedKeywords.join('，'))}" placeholder="如：驻场，大小周，电销" />
-      </label>
-    </div>
-    <div class="js-worktype-row">
-      <span class="js-item-title">期望工作性质：</span>
-      ${WORK_TYPES.map(
-        (wt) => `
-        <label class="js-inline-check">
-          <input type="checkbox" name="workType_${wt}" value="${wt}" ${
-            prefs.workTypes.includes(wt) ? 'checked' : ''
-          } />
-          <span>${formatWorkTypeLabel(wt)}</span>
-        </label>
-      `
-      ).join('')}
-    </div>
-    <div class="js-form-grid" style="margin-top:8px;">
-      <label class="js-field">
-        <span>薪资维度权重 (0~3)</span>
-        <input type="number" min="0" max="3" step="0.1" name="weight_salary" value="${prefs.weights.salary}" />
-      </label>
-      <label class="js-field">
-        <span>地区维度权重 (0~3)</span>
-        <input type="number" min="0" max="3" step="0.1" name="weight_location" value="${prefs.weights.location}" />
-      </label>
-      <label class="js-field">
-        <span>岗位名称权重 (0~3)</span>
-        <input type="number" min="0" max="3" step="0.1" name="weight_roleTitle" value="${prefs.weights.roleTitle}" />
-      </label>
-      <label class="js-field">
-        <span>技能与关注词权重 (0~3)</span>
-        <input type="number" min="0" max="3" step="0.1" name="weight_skills" value="${prefs.weights.skills}" />
-      </label>
-    </div>
-    <div class="js-inline-actions" style="margin-top:10px;">
-      <button type="submit" class="js-primary-btn" data-testid="save-preferences-btn">保存求职偏好并立即重算</button>
-      <button type="button" class="js-secondary-btn" data-testid="reset-preferences-btn">清空所有偏好</button>
-    </div>
-  `;
-
-  form.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const fd = new FormData(form);
-    const rawMin = String(fd.get('expectedSalaryMin') ?? '').trim();
-    const rawMax = String(fd.get('expectedSalaryMax') ?? '').trim();
-    const selectedWorkTypes = WORK_TYPES.filter((wt) => fd.get(`workType_${wt}`) !== null);
-    const expReqRaw = String(fd.get('experienceRequirement') ?? '').trim();
-
-    const sanitized = sanitizeUserPreferences({
-      expectedSalaryMin: rawMin !== '' ? Number(rawMin) : null,
-      expectedSalaryMax: rawMax !== '' ? Number(rawMax) : null,
-      expectedCities: splitCommaInput(String(fd.get('expectedCities') ?? '')),
-      targetRoles: splitCommaInput(String(fd.get('targetRoles') ?? '')),
-      workTypes: selectedWorkTypes,
-      experienceRequirement: expReqRaw || null,
-      focusKeywords: splitCommaInput(String(fd.get('focusKeywords') ?? '')),
-      excludedIndustries: splitCommaInput(String(fd.get('excludedIndustries') ?? '')),
-      excludedKeywords: splitCommaInput(String(fd.get('excludedKeywords') ?? '')),
-      weights: {
-        ...prefs.weights,
-        salary: Number(fd.get('weight_salary') ?? prefs.weights.salary),
-        location: Number(fd.get('weight_location') ?? prefs.weights.location),
-        roleTitle: Number(fd.get('weight_roleTitle') ?? prefs.weights.roleTitle),
-        skills: Number(fd.get('weight_skills') ?? prefs.weights.skills),
-        keywords: Number(fd.get('weight_skills') ?? prefs.weights.keywords)
-      }
-    });
-
-    void store.updateUserPreferences(sanitized);
-  });
-
-  form
-    .querySelector<HTMLButtonElement>('[data-testid="reset-preferences-btn"]')
-    ?.addEventListener('click', () => {
-      void store.updateUserPreferences(sanitizeUserPreferences(null));
-    });
-
-  prefCard.appendChild(form);
-  container.appendChild(prefCard);
-
-  // 4. 当前页面已加载真实岗位评估列表（绝不展示单一总分，绝不伪造未加载岗位）
-  const listCard = doc.createElement('section');
-  listCard.className = 'js-card';
-
+function renderAssessmentOverviewSection(
+  listCard: HTMLElement,
+  doc: Document,
+  loadedAssessments: readonly JobDiscoveryAssessment[],
+  sortMode: SortMode,
+  isBossConnected: boolean
+): void {
   const sortedAssessments = sortJobAssessments(
     loadedAssessments.map((a) => ({ assessment: a })),
     sortMode
   ).map((x) => x.assessment);
 
-  listCard.innerHTML = `
-    <div class="js-section-title">
-      当前页面已加载岗位评估结果（共 <span data-testid="discovery-count-value">${sortedAssessments.length}</span> 个）
-    </div>
+  listCard.innerHTML = '';
+
+  const details = doc.createElement('details');
+  details.open = sortedAssessments.length <= 8;
+
+  const summary = doc.createElement('summary');
+  summary.className = 'js-section-title';
+  summary.style.cursor = 'pointer';
+  summary.innerHTML = `
+    当前页自动分析概览（共 <span data-testid="discovery-count-value">${sortedAssessments.length}</span> 个真实可见岗位，无需每次打开面板操作）
   `;
+  details.appendChild(summary);
 
   if (!isBossConnected || sortedAssessments.length === 0) {
+    details.open = true;
     const emptyMsg = doc.createElement('div');
     emptyMsg.className = 'js-empty';
     emptyMsg.setAttribute('data-testid', 'discovery-unavailable-notice');
     emptyMsg.textContent = !isBossConnected
-      ? '当前未连接到已打开的 BOSS 直聘岗位页面，无法获取岗位数据（插件不会脱离当前可访问页面获取或生成岗位）。'
+      ? '当前未连接到已打开的 BOSS 直聘岗位页面，无法获取岗位数据（插件仅在您浏览 BOSS 页面时自动就地标记真实可见岗位，绝不伪造岗位）。'
       : '当前已加载页面中未检测到可解析的岗位列表数据；不在当前可见页面内的岗位无法获取。';
-    listCard.appendChild(emptyMsg);
+    details.appendChild(emptyMsg);
   } else {
     const itemsWrap = doc.createElement('div');
     itemsWrap.className = 'js-record-list';
@@ -296,7 +171,12 @@ export function renderJobDiscoveryTab(
         }
         ${
           item.matchReasons.length > 0
-            ? `<div class="js-hint">匹配明细：${escapeHtml(item.matchReasons.join('；'))}</div>`
+            ? `<div class="js-hint">匹配说明：${escapeHtml(item.matchReasons.join('；'))}</div>`
+            : ''
+        }
+        ${
+          item.mismatchReasons.length > 0
+            ? `<div class="js-hint">不符项说明：${escapeHtml(item.mismatchReasons.join('；'))}</div>`
             : ''
         }
         <div class="js-hint">信息完整度 (${Math.round(item.qualityAssessment.completenessRatio * 100)}%) — ${escapeHtml(missingNote)}</div>
@@ -308,8 +188,283 @@ export function renderJobDiscoveryTab(
       `;
       itemsWrap.appendChild(card);
     }
-    listCard.appendChild(itemsWrap);
+    details.appendChild(itemsWrap);
   }
 
+  listCard.appendChild(details);
+}
+
+/**
+ * UI 功能区 3：一次配置求职偏好与本地排序设置（JobShield 2.0）
+ * - 用户只需配置一次求职偏好，之后正常浏览 BOSS 页面即可自动高亮匹配岗位
+ * - 普通用户界面仅暴露 9 项核心求职条件（工作性质与办公方式独立并存），内部权重采用经测试默认值
+ * - 动态加载新岗位触发面板刷新时，保留用户正在编辑的未提交表单草稿，杜绝输入丢失
+ * - 真正等待持久化并回读校验结果，明确展示成功或失败状态，防止连续点击竞争
+ */
+export function renderJobDiscoveryTab(
+  container: HTMLElement,
+  store: LocalStore,
+  loadedAssessments: readonly JobDiscoveryAssessment[],
+  options?: { isBossPageConnected?: boolean }
+): void {
+  const doc = container.ownerDocument ?? document;
+  const prefs = store.getUserPreferences();
+  const prefsSignature = serializePreferencesForCompare(prefs);
+  const { sortMode } = store.getDiscoveryState();
+  const isBossConnected = options?.isBossPageConnected ?? true;
+
+  // 若当前容器已挂载表单，仅增量更新排序栏与岗位概览；仅在已持久化偏好确实改变时才同步表单，保留未提交草稿！
+  const existingForm = container.querySelector<HTMLFormElement>('[data-testid="preference-form"]');
+  const existingSortGroup = container.querySelector<HTMLElement>('[data-role="sort-btn-group"]');
+  const existingOverviewCard = container.querySelector<HTMLElement>(
+    '[data-role="discovery-overview-card"]'
+  );
+
+  if (existingForm && existingSortGroup && existingOverviewCard) {
+    const lastRenderedSig = existingForm.getAttribute('data-prefs-signature');
+    if (lastRenderedSig !== prefsSignature) {
+      populateFormFromPreferences(existingForm, prefs);
+      existingForm.setAttribute('data-prefs-signature', prefsSignature);
+    }
+    renderSortButtonGroup(existingSortGroup, doc, store, sortMode);
+    renderAssessmentOverviewSection(
+      existingOverviewCard,
+      doc,
+      loadedAssessments,
+      sortMode,
+      isBossConnected
+    );
+    return;
+  }
+
+  container.innerHTML = '';
+
+  // 1. 一次性配置引导、三分离原则与数据边界说明
+  const noticeCard = doc.createElement('section');
+  noticeCard.className = 'js-card';
+  noticeCard.innerHTML = `
+    <div class="js-section-title">求职偏好设置（一次配置，浏览 BOSS 页面时后台自动标记）</div>
+    <div class="js-safety-banner" data-testid="discovery-separation-notice">
+      📌 核心说明：<strong>岗位匹配度</strong>、<strong>信息完整质量</strong>与<strong>风险评估</strong>三项指标严格独立计算。匹配度高绝不代表招聘安全；命中诈骗风险的岗位仍会被优先提示或拦截。
+    </div>
+    <div class="js-hint" style="margin-top:6px;" data-testid="discovery-data-boundary-notice">
+      🔒 数据边界：配置保存后无需反复打开本面板；仅对您正常浏览已加载的真实岗位就地标注与本地排序，未填偏好绝不擅自假设，绝不伪造岗位。
+    </div>
+  `;
+  container.appendChild(noticeCard);
+
+  // 2. 用户核心求职偏好表单（9 项实用维度，工作性质与办公方式独立建模，隐藏复杂内部权重）
+  const prefCard = doc.createElement('section');
+  prefCard.className = 'js-card';
+  prefCard.innerHTML = `
+    <div class="js-section-title">我的求职偏好（未填写的字段不会作任何默认假设）</div>
+  `;
+
+  const form = doc.createElement('form');
+  form.className = 'js-pref-form';
+  form.setAttribute('data-testid', 'preference-form');
+  form.setAttribute('data-prefs-signature', prefsSignature);
+  form.innerHTML = `
+    <div class="js-form-grid">
+      <label class="js-field">
+        <span>期望基础月薪下限（K/月，可留空）</span>
+        <input type="number" min="0" step="0.5" name="expectedSalaryMin" data-testid="pref-salary-min"
+          placeholder="未填写不假设" />
+      </label>
+      <label class="js-field">
+        <span>期望基础月薪上限（K/月，可留空）</span>
+        <input type="number" min="0" step="0.5" name="expectedSalaryMax" data-testid="pref-salary-max"
+          placeholder="未填写不假设" />
+      </label>
+      <label class="js-field">
+        <span>期望城市（逗号分隔）</span>
+        <input type="text" name="expectedCities" data-testid="pref-cities"
+          placeholder="如：杭州，上海" />
+      </label>
+      <label class="js-field">
+        <span>目标岗位（逗号分隔）</span>
+        <input type="text" name="targetRoles" data-testid="pref-roles"
+          placeholder="如：前端开发，全栈工程师" />
+      </label>
+      <label class="js-field">
+        <span>经验要求</span>
+        <select name="experienceRequirement" data-testid="pref-experience">
+          <option value="">未设置（不作假设）</option>
+          <option value="在校/应届">在校/应届</option>
+          <option value="1-3年">1-3年</option>
+          <option value="3-5年">3-5年</option>
+          <option value="5-10年">5-10年</option>
+          <option value="经验不限">经验不限</option>
+        </select>
+      </label>
+      <label class="js-field">
+        <span>关注技能（逗号分隔）</span>
+        <input type="text" name="focusKeywords" data-testid="pref-focus-keywords"
+          placeholder="如：TypeScript，React，Node.js" />
+      </label>
+      <label class="js-field">
+        <span>排除行业（逗号分隔）</span>
+        <input type="text" name="excludedIndustries" data-testid="pref-excluded-industries"
+          placeholder="如：外包，催收" />
+      </label>
+      <label class="js-field">
+        <span>排除关键词（逗号分隔）</span>
+        <input type="text" name="excludedKeywords" data-testid="pref-excluded-keywords"
+          placeholder="如：驻场，大小周，电销" />
+      </label>
+    </div>
+    <div class="js-worktype-row">
+      <span class="js-item-title">工作性质：</span>
+      ${EMPLOYMENT_TYPES.map(
+        (et) => `
+        <label class="js-inline-check">
+          <input type="checkbox" name="employmentType_${et}" data-testid="pref-employment-${et}" value="${et}" />
+          <span>${formatEmploymentTypeLabel(et)}</span>
+        </label>
+      `
+      ).join('')}
+    </div>
+    <div class="js-worktype-row">
+      <span class="js-item-title">办公方式：</span>
+      ${WORK_ARRANGEMENTS.map(
+        (wa) => `
+        <label class="js-inline-check">
+          <input type="checkbox" name="workArrangement_${wa}" data-testid="pref-arrangement-${wa}" value="${wa}" />
+          <span>${formatWorkArrangementLabel(wa)}</span>
+        </label>
+      `
+      ).join('')}
+    </div>
+    <div class="js-inline-actions" style="margin-top:10px;">
+      <button type="submit" class="js-primary-btn" data-testid="save-preferences-btn">保存求职偏好</button>
+      <button type="button" class="js-secondary-btn" data-testid="reset-preferences-btn">清空所有偏好</button>
+      <span class="js-hint" data-testid="preference-save-status" aria-live="polite"></span>
+    </div>
+  `;
+
+  populateFormFromPreferences(form, prefs);
+
+  const saveBtn = form.querySelector<HTMLButtonElement>('[data-testid="save-preferences-btn"]')!;
+  const resetBtn = form.querySelector<HTMLButtonElement>('[data-testid="reset-preferences-btn"]')!;
+  const statusEl = form.querySelector<HTMLElement>('[data-testid="preference-save-status"]')!;
+  let isSaving = false;
+
+  const setStatus = (msg: string, isError: boolean) => {
+    statusEl.textContent = msg;
+    statusEl.style.color = isError ? '#dc2626' : '#15803d';
+  };
+
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    if (isSaving) return;
+
+    const fd = new FormData(form);
+    const rawMin = String(fd.get('expectedSalaryMin') ?? '').trim();
+    const rawMax = String(fd.get('expectedSalaryMax') ?? '').trim();
+    const parsedMin = rawMin !== '' ? Number(rawMin) : null;
+    const parsedMax = rawMax !== '' ? Number(rawMax) : null;
+
+    if (
+      (parsedMin !== null && (!Number.isFinite(parsedMin) || parsedMin < 0)) ||
+      (parsedMax !== null && (!Number.isFinite(parsedMax) || parsedMax < 0))
+    ) {
+      setStatus('保存失败：期望月薪请输入大于等于 0 的有效数字', true);
+      return;
+    }
+
+    const selectedEmploymentTypes = EMPLOYMENT_TYPES.filter(
+      (et) => fd.get(`employmentType_${et}`) !== null
+    );
+    const selectedArrangements = WORK_ARRANGEMENTS.filter(
+      (wa) => fd.get(`workArrangement_${wa}`) !== null
+    );
+    const expReqRaw = String(fd.get('experienceRequirement') ?? '').trim();
+
+    // 保留存储中已有的内部默认权重，绝不把 skills 权重误映射到 keywords
+    const currentWeights = store.getUserPreferences().weights;
+    const sanitized = sanitizeUserPreferences({
+      expectedSalaryMin: parsedMin,
+      expectedSalaryMax: parsedMax,
+      expectedCities: splitCommaInput(String(fd.get('expectedCities') ?? '')),
+      targetRoles: splitCommaInput(String(fd.get('targetRoles') ?? '')),
+      employmentTypes: selectedEmploymentTypes,
+      workArrangements: selectedArrangements,
+      experienceRequirement: expReqRaw || null,
+      focusKeywords: splitCommaInput(String(fd.get('focusKeywords') ?? '')),
+      excludedIndustries: splitCommaInput(String(fd.get('excludedIndustries') ?? '')),
+      excludedKeywords: splitCommaInput(String(fd.get('excludedKeywords') ?? '')),
+      weights: currentWeights
+    });
+
+    isSaving = true;
+    saveBtn.disabled = true;
+    resetBtn.disabled = true;
+    setStatus('正在保存并校验...', false);
+
+    void store
+      .updateUserPreferences(sanitized)
+      .then((committed) => {
+        populateFormFromPreferences(form, committed);
+        form.setAttribute('data-prefs-signature', serializePreferencesForCompare(committed));
+        setStatus('✓ 偏好已保存并通过校验，当前页面岗位已自动更新', false);
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : '未知存储错误';
+        setStatus(`保存失败：${msg}`, true);
+      })
+      .finally(() => {
+        isSaving = false;
+        saveBtn.disabled = false;
+        resetBtn.disabled = false;
+      });
+  });
+
+  resetBtn.addEventListener('click', () => {
+    if (isSaving) return;
+    isSaving = true;
+    saveBtn.disabled = true;
+    resetBtn.disabled = true;
+
+    void store
+      .updateUserPreferences(sanitizeUserPreferences(null))
+      .then((cleared) => {
+        populateFormFromPreferences(form, cleared);
+        form.setAttribute('data-prefs-signature', serializePreferencesForCompare(cleared));
+        setStatus('✓ 已清空所有求职偏好', false);
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : '未知存储错误';
+        setStatus(`清空失败：${msg}`, true);
+      })
+      .finally(() => {
+        isSaving = false;
+        saveBtn.disabled = false;
+        resetBtn.disabled = false;
+      });
+  });
+
+  prefCard.appendChild(form);
+  container.appendChild(prefCard);
+
+  // 3. 本地排序切换区
+  const sortCard = doc.createElement('section');
+  sortCard.className = 'js-card';
+  sortCard.innerHTML = `
+    <div class="js-section-title">本地展示排序方式（不修改平台原始招聘数据）</div>
+  `;
+
+  const sortBtnGroup = doc.createElement('div');
+  sortBtnGroup.className = 'js-inline-actions';
+  sortBtnGroup.style.marginTop = '8px';
+  sortBtnGroup.setAttribute('data-role', 'sort-btn-group');
+  renderSortButtonGroup(sortBtnGroup, doc, store, sortMode);
+  sortCard.appendChild(sortBtnGroup);
+  container.appendChild(sortCard);
+
+  // 4. 当前页面自动分析概览（辅助折叠视图，日常浏览直接在 BOSS 岗位卡片上查看轻量标记）
+  const listCard = doc.createElement('section');
+  listCard.className = 'js-card';
+  listCard.setAttribute('data-role', 'discovery-overview-card');
+  renderAssessmentOverviewSection(listCard, doc, loadedAssessments, sortMode, isBossConnected);
   container.appendChild(listCard);
 }

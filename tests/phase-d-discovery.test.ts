@@ -25,7 +25,8 @@ describe('Phase D: 优质岗位发现器 — 可配置匹配评分、缺失字�
     expect(candidate.parsedSalary).toBeNull();
     expect(candidate.city).toBeNull();
     expect(candidate.experienceText).toBeNull();
-    expect(candidate.workType).toBeNull();
+    expect(candidate.employmentType).toBeNull();
+    expect(candidate.workArrangement).toBeNull();
     expect(candidate.missingFields).toContain('薪资范围');
     expect(candidate.missingFields).toContain('工作地区');
     expect(candidate.missingFields).toContain('工作性质');

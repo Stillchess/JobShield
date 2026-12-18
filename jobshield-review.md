@@ -1,0 +1,61 @@
+JobShield 模块检查
+
+使用隔离 Chrome 和合成岗位。待查表示结果偏离预期或检查未能执行。开关逐项验证切换和还原，记录对应拦截数量。后台生命周期另用模拟 API 验证。
+
+| 检查 | 结果 | 观测值 |
+|---|---|---|
+| 后台初装 | 通过 | ["filterSettings","hiddenRecords","whitelist","userPreferences","discoveryState"] |
+| 角标排除白名单和恢复记录 | 通过 | "1" |
+| 暂停角标 | 通过 | "OFF" |
+| 升级保留设置 | 通过 | "" |
+| Chrome加载扩展 | 通过 | "" |
+| 独立弹窗启动 | 通过 | "" |
+| 实际存储与角标 | 通过 | [["discoveryState","filterSettings","hiddenRecords","userPreferences","whitelist"],"3"] |
+| 跨页暂停 | 通过 | "" |
+| 跨页恢复 | 通过 | "" |
+| 岗位及聊天初次拦截 | 通过 | 3 |
+| 排除本人消息 | 通过 | "" |
+| 三个面板 | 通过 | ["nav-tab-filter-settings","nav-tab-hidden-records","nav-tab-job-discovery"] |
+| category-fraud | 通过 | [false,0,3] |
+| category-harassment | 通过 | [false,3,3] |
+| category-jobAnomaly | 通过 | [false,3,3] |
+| category-privacy | 通过 | [false,3,3] |
+| policy-autoBlockConfirmedScams | 通过 | [false,0,3] |
+| policy-autoCollapseHighRisk | 通过 | [false,3,3] |
+| policy-showWarnings | 通过 | [false,3,3] |
+| toggle-master-enabled | 通过 | ["恢复自动拦截",0,3] |
+| toggle-rule-FRAUD_FEE_DEPOSIT | 通过 | ["重新启用",0,3] |
+| toggle-rule-FRAUD_BRUSHING_ADVANCE | 通过 | ["重新启用",3,3] |
+| toggle-rule-FRAUD_TRAINING_LOAN | 通过 | ["重新启用",3,3] |
+| toggle-rule-FRAUD_BLACK_GRAY_ILLEGAL | 通过 | ["重新启用",3,3] |
+| toggle-rule-FRAUD_SUSPICIOUS_SELF_PAY | 通过 | ["重新启用",3,3] |
+| toggle-rule-FRAUD_EASY_HIGH_PAY_LURE | 通过 | ["重新启用",3,3] |
+| toggle-rule-HARASS_DUPLICATE_MESSAGE | 通过 | ["重新启用",3,3] |
+| toggle-rule-HARASS_TEMPLATE_GREETING | 通过 | ["重新启用",3,3] |
+| toggle-rule-HARASS_IRRELEVANT_MARKETING | 通过 | ["重新启用",3,3] |
+| toggle-rule-HARASS_TRAFFIC_DIVERSION | 通过 | ["重新启用",3,3] |
+| toggle-rule-ANOMALY_INCOMPLETE_POSTING | 通过 | ["重新启用",3,3] |
+| toggle-rule-ANOMALY_EXTREME_SALARY_NO_REQ | 通过 | ["重新启用",3,3] |
+| toggle-rule-ANOMALY_SLOGAN_ONLY_DESC | 通过 | ["重新启用",3,3] |
+| toggle-rule-PRIVACY_SENSITIVE_CREDENTIALS | 通过 | ["重新启用",3,3] |
+| toggle-rule-PRIVACY_HIGH_RISK_EXTERNAL_APP | 通过 | ["重新启用",3,3] |
+| toggle-rule-PRIVACY_OFF_PLATFORM_CONTACT | 通过 | ["重新启用",3,3] |
+| 偏好表单字段 | 通过 | ["expectedSalaryMin","expectedSalaryMax","expectedCities","targetRoles","experienceRequirement","focusKeywords","excludedIndustries","excludedKeywords","workType_full_time","workType_part_time","workType_internship","workType_remote","weight_salary","weight_location","weight_roleTitle","weight_skills"] |
+| 保存后表单 | 通过 | [["expectedSalaryMin","6"],["expectedSalaryMax","12"],["expectedCities","泉州，厦门"],["targetRoles","运维，技术支持"],["experienceRequirement","在校/应届"],["focusKeywords","网络"],["excludedIndustries","销售"],["excludedKeywords","销售"],["workType_full_time","full_time"],["workType_part_time","part_time"],["workType_internship","internship"],["workType_remote","remote"],["weight_salary","1.5"],["weight_location","1.5"],["weight_roleTitle","1.5"],["weight_skills","1.5"]] |
+| 偏好切页保留 | 通过 | ["6","12","泉州，厦门","运维，技术支持","在校/应届","网络","销售","销售","full_time","part_time","internship","remote","1.5","1.5","1.5","1.5"] |
+| 评估数与卡片数 | 通过 | "7" |
+| sort-mode-platform_default | 通过 | ["c1","c2","c3","c4","c5","c6","c7"] |
+| sort-mode-match_first | 通过 | ["c1","c5","c2","c6","c7","c3","c4"] |
+| sort-mode-salary_first | 通过 | ["c7","c2","c1","c5","c6","c4","c3"] |
+| sort-mode-quality_first | 通过 | ["c2","c1","c5","c6","c7","c3","c4"] |
+| sort-mode-low_risk_first | 通过 | ["c1","c5","c2","c6","c7","c3","c4"] |
+| 拒绝薪资下限高于上限 | 通过 | ["18","18"] |
+| 偏好重置 | 通过 | "" |
+| 静置保留草稿 | 通过 | "" |
+| 动态加载保留未提交的填写内容 | 待查 | "" |
+| 记录数量 | 通过 | 3 |
+| 白名单添加 | 通过 | "" |
+| 移除白名单 | 通过 | [2,2] |
+| 记录单条恢复 | 通过 | [2,1] |
+| 全选与批量恢复 | 通过 | [0,0] |
+| 刷新后恢复记录继续生效 | 通过 | 0 |

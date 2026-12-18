@@ -39,6 +39,59 @@ const CHAT_MESSAGE_SELECTORS = [
   '[data-jobshield-role="chat-message"]'
 ].join(', ');
 
+export interface RawSalaryInspection {
+  normalizedText: string | null;
+  hasFontObfuscation: boolean;
+}
+
+/**
+ * 检查并解码 BOSS 直聘薪资节点原始文本：
+ * - 已知登录态 Webfont PUA 私用区数字编码（U+E031..U+E03A -> '0'..'9'）直接解码
+ * - 未知 PUA 偏移或未登录掩码（如 .zp-hide-salary 仅剩 "元" / "**-**元"）标记 hasFontObfuscation = true 并返回 null
+ */
+export function inspectBossSalaryElement(
+  root: ParentNode,
+  selectors: string[]
+): RawSalaryInspection {
+  for (const sel of selectors) {
+    const el = root.querySelector(sel);
+    if (!el) continue;
+    const hasHideMaskNode = Boolean(el.querySelector('.zp-hide-salary'));
+    const raw = el.textContent ?? '';
+    if (!raw.trim() && !hasHideMaskNode) continue;
+
+    let decoded = '';
+    let encounteredUnknownPua = false;
+    for (let i = 0; i < raw.length; i++) {
+      const code = raw.charCodeAt(i);
+      if (code >= 0xe031 && code <= 0xe03a) {
+        decoded += String(code - 0xe031);
+      } else if (code >= 0xe000 && code <= 0xf8ff) {
+        encounteredUnknownPua = true;
+      } else {
+        decoded += raw[i];
+      }
+    }
+
+    if (encounteredUnknownPua) {
+      return { normalizedText: null, hasFontObfuscation: true };
+    }
+
+    const trimmed = decoded.trim();
+    if (hasHideMaskNode && !/\d/.test(trimmed)) {
+      return { normalizedText: null, hasFontObfuscation: true };
+    }
+    if (/^\*+[-~]\*+/.test(trimmed) || trimmed === '元' || trimmed === 'K') {
+      return { normalizedText: null, hasFontObfuscation: true };
+    }
+    if (!trimmed) {
+      return { normalizedText: null, hasFontObfuscation: false };
+    }
+    return { normalizedText: trimmed, hasFontObfuscation: false };
+  }
+  return { normalizedText: null, hasFontObfuscation: false };
+}
+
 /**
  * 解码 BOSS 直聘登录态自定义 Webfont PUA 私用区数字编码（实测 U+E031..U+E03A -> '0'..'9'）
  * 若仅含未登录掩码 "元" 或存在无法识别的其他私用区乱码字符，安全返回 null 防止错解薪资
@@ -51,7 +104,6 @@ export function normalizeBossSalaryText(raw: string | null): string | null {
     if (code >= 0xe031 && code <= 0xe03a) {
       decoded += String(code - 0xe031);
     } else if (code >= 0xe000 && code <= 0xf8ff) {
-      // 遇到未知 PUA 字体映射偏移，拒绝猜测错误数字，安全降级为未解析
       return null;
     } else {
       decoded += raw[i];

@@ -32,6 +32,11 @@ export const HOST_PAGE_CSS = `
   box-sizing: border-box;
 }
 
+[data-jobshield-highlight="high-match"]:not([data-jobshield-visual="blocked"]):not([data-jobshield-visual="collapsed"]) {
+  box-shadow: inset 3px 0 0 #10b981 !important;
+  border-radius: 8px;
+}
+
 .jobshield-flex-sortable-list {
   display: flex !important;
   flex-direction: column !important;
@@ -150,44 +155,62 @@ button.js-btn:hover {
   background: #f3f4f6;
 }
 
-.js-discovery-bar {
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
-  border-radius: 7px;
-  padding: 7px 10px;
-  margin: 6px 0;
+/* JobShield 2.0 轻量化单行岗位发现芯片条与按需展开详情 */
+.js-discovery-wrap {
+  margin: 4px 0 2px;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.js-discovery-bar.has-risk {
+.js-discovery-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(248, 250, 252, 0.9);
+  border: 1px solid #e2e8f0;
+}
+
+.js-discovery-strip.is-high-match {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.js-discovery-strip.has-risk {
   background: #fff7ed;
   border-color: #fed7aa;
 }
 
-.js-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-
 .js-pill {
-  padding: 2px 7px;
+  padding: 1px 7px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.js-pill-match {
+.js-pill-match-high {
   background: #dcfce7;
   color: #166534;
 }
 
+.js-pill-match-mid {
+  background: #e0f2fe;
+  color: #075985;
+}
+
+.js-pill-match-low {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
 .js-pill-quality {
-  background: #dbeafe;
-  color: #1e40af;
+  background: #eff6ff;
+  color: #1d4ed8;
 }
 
 .js-pill-risk-safe {
@@ -198,6 +221,54 @@ button.js-btn:hover {
 .js-pill-risk-alert {
   background: #fee2e2;
   color: #991b1b;
+}
+
+.js-inline-reason {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  color: #475569;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+button.js-detail-toggle {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: #0284c7;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+button.js-detail-toggle:hover {
+  text-decoration: underline;
+}
+
+.js-discovery-detail {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.js-discovery-detail[hidden] {
+  display: none !important;
+}
+
+.js-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
 }
 
 .js-meta-line {

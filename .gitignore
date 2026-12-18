@@ -1,6 +1,7 @@
 node_modules/
 dist/
 coverage/
+.chrome-test-profile/
 *.log
 .DS_Store
 Thumbs.db

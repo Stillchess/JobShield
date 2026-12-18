@@ -32,9 +32,11 @@ export function evaluateJobQuality(candidate: JobCandidate): JobQualityAssessmen
       score += 6;
       weaknesses.push(`薪资上下限跨度过大（${candidate.salaryText}），建议核实实际定薪区间`);
     }
-  } else if (candidate.salaryText) {
-    presentFields.push('薪资范围');
-    score += 10;
+  } else if (candidate.salaryStatus === 'font_obfuscated') {
+    weaknesses.push('薪资受平台字体掩码保护，当前页面未能解析具体数值');
+  } else if (candidate.salaryStatus === 'unparseable' || candidate.salaryText) {
+    score += 5;
+    weaknesses.push(`薪资未标明标准基础月薪区间（${candidate.salaryText ?? '非标准格式'}）`);
   } else {
     weaknesses.push('未标注具体薪资范围');
   }

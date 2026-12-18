@@ -5,14 +5,15 @@ export const PANEL_SHARED_CSS = `
 
 .js-panel-shell {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  font-size: 13px;
+  font-size: 12.5px;
   line-height: 1.5;
   color: #1e293b;
   background: #f8fafc;
-  min-width: 480px;
-  max-width: 760px;
+  width: 100%;
+  min-width: 300px;
+  max-width: 720px;
   margin: 0 auto;
-  padding: 12px;
+  padding: 10px 12px;
 }
 
 .js-panel-header {

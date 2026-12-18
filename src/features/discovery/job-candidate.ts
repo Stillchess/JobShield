@@ -1,7 +1,14 @@
-import type { JobCandidate, ParsedSalary, WorkType } from '../../types/discovery';
+import type {
+  EmploymentType,
+  JobCandidate,
+  ParsedSalary,
+  SalaryParseStatus,
+  WorkArrangement,
+  WorkType
+} from '../../types/discovery';
 import {
   extractCompanyAndRecruiter,
-  normalizeBossSalaryText,
+  inspectBossSalaryElement,
   queryUniqueJobCardElements
 } from '../../core/dom/boss-adapter';
 import { extractJobCardIdentity } from '../../core/dom/identity-extractor';
@@ -33,23 +40,49 @@ export function parseSalaryText(raw: string | null | undefined): ParsedSalary | 
     };
   }
 
-  // 2. 万/月：如 "1.5-2.5万"
-  const wanMatch = cleaned.match(/(\d+(?:\.\d+)?)\s*[-~至]\s*(\d+(?:\.\d+)?)\s*万(?![/／]?年)/);
+  // 2. 万/月：如 "1.5-2.5万"（排除 "12-16万/年" 等年包标法）
+  const wanMatch = cleaned.match(/(\d+(?:\.\d+)?)\s*[-~至]\s*(\d+(?:\.\d+)?)\s*万(?![/／]?(?:年|yr))/i);
   if (wanMatch) {
+    const minK = Number(wanMatch[1]) * 10;
+    const maxK = Number(wanMatch[2]) * 10;
+    if (minK <= 0 || maxK < minK || maxK > 500 || months < 12 || months > 36) {
+      return null;
+    }
     return {
-      minK: Number(wanMatch[1]) * 10,
-      maxK: Number(wanMatch[2]) * 10,
+      minK,
+      maxK,
       months,
       unit: 'month_k',
       raw: cleaned
     };
   }
 
-  // 3. 日薪（实习/兼职）：如 "200-300元/天"（按 21.75 工作日近似折算月度等效 K 便于比较，同时保留 unit='day'）
-  const dayMatch = cleaned.match(/(\d+(?:\.\d+)?)\s*[-~至]\s*(\d+(?:\.\d+)?)\s*元?\s*[/／]\s*天/);
+  // 3. 元/月（如 BOSS 首页精选职位中的 "5000-5500元/月" 或 "4500-6000元"）
+  const yuanMonthMatch = cleaned.match(
+    /(\d{4,6})\s*[-~至]\s*(\d{4,6})\s*元(?:\s*[/／]\s*月)?(?![/／]?(?:天|日|时|小时|年))/
+  );
+  if (yuanMonthMatch) {
+    const minYuan = Number(yuanMonthMatch[1]);
+    const maxYuan = Number(yuanMonthMatch[2]);
+    if (minYuan > 0 && maxYuan >= minYuan) {
+      return {
+        minK: Number((minYuan / 1000).toFixed(1)),
+        maxK: Number((maxYuan / 1000).toFixed(1)),
+        months,
+        unit: 'month_k',
+        raw: cleaned
+      };
+    }
+  }
+
+  // 4. 日薪（实习/兼职）：如 "200-300元/天"（按 21.75 工作日近似折算月度等效参考值，同时明确保留 unit='day'）
+  const dayMatch = cleaned.match(/(\d+(?:\.\d+)?)\s*[-~至]\s*(\d+(?:\.\d+)?)\s*元?\s*[/／]\s*(?:天|日)/);
   if (dayMatch) {
     const minDay = Number(dayMatch[1]);
     const maxDay = Number(dayMatch[2]);
+    if (minDay <= 0 || maxDay < minDay || maxDay > 20000) {
+      return null;
+    }
     return {
       minK: Number(((minDay * 21.75) / 1000).toFixed(1)),
       maxK: Number(((maxDay * 21.75) / 1000).toFixed(1)),
@@ -59,12 +92,17 @@ export function parseSalaryText(raw: string | null | undefined): ParsedSalary | 
     };
   }
 
-  // 4. 时薪：如 "25-40元/时"
+  // 5. 时薪：如 "25-40元/时"
   const hourMatch = cleaned.match(/(\d+(?:\.\d+)?)\s*[-~至]\s*(\d+(?:\.\d+)?)\s*元?\s*[/／]\s*(?:时|小时)/);
   if (hourMatch) {
+    const minHour = Number(hourMatch[1]);
+    const maxHour = Number(hourMatch[2]);
+    if (minHour <= 0 || maxHour < minHour || maxHour > 5000) {
+      return null;
+    }
     return {
-      minK: Number(hourMatch[1]),
-      maxK: Number(hourMatch[2]),
+      minK: minHour,
+      maxK: maxHour,
       months: 12,
       unit: 'hour',
       raw: cleaned
@@ -75,21 +113,44 @@ export function parseSalaryText(raw: string | null | undefined): ParsedSalary | 
 }
 
 /**
- * 仅在当前可见文本明确标识工作性质时才提取，否则返回 null（严禁擅自假设缺失字段）
+ * 独立提取用工性质（全职/兼职/实习）与办公方式（现场/远程/混合）：
+ * - 两个维度互不排斥，可同时表达“远程全职”
+ * - 仅在当前可见文本明确标识时才提取，否则返回 null（严禁擅自假设缺失字段）
  */
-export function detectExplicitWorkType(
+export function detectExplicitWorkAttributes(
   title: string | null,
   tags: string[],
+  description: string | null,
   salaryText: string | null
-): WorkType | null {
-  const combined = [title ?? '', ...tags].join(' ');
-  if (/远程|居家办公|remote/i.test(combined)) return 'remote';
-  if (/实习|实习生/.test(combined) || (salaryText && /元\/天/.test(salaryText) && /在校|应届/.test(combined))) {
-    return 'internship';
+): {
+  employmentType: EmploymentType | null;
+  workArrangement: WorkArrangement | null;
+} {
+  const headerText = [title ?? '', ...tags].join(' ');
+  const fullText = [headerText, description ?? ''].join(' ');
+
+  let employmentType: EmploymentType | null = null;
+  if (
+    /实习|实习生/.test(headerText) ||
+    (salaryText !== null && /元\s*[/／]\s*天/.test(salaryText) && /在校|应届/.test(headerText))
+  ) {
+    employmentType = 'internship';
+  } else if (/兼职|日结|小时工|钟点工/.test(headerText)) {
+    employmentType = 'part_time';
+  } else if (/全职/.test(headerText)) {
+    employmentType = 'full_time';
   }
-  if (/兼职|日结|小时工|钟点工/.test(combined)) return 'part_time';
-  if (/全职/.test(combined)) return 'full_time';
-  return null;
+
+  let workArrangement: WorkArrangement | null = null;
+  if (/混合办公|半远程|hybrid/i.test(fullText)) {
+    workArrangement = 'hybrid';
+  } else if (/远程|居家办公|在家办公|无需坐班|remote/i.test(fullText)) {
+    workArrangement = 'remote';
+  } else if (/现场办公|线下坐班|驻场办公|坐班/.test(fullText)) {
+    workArrangement = 'onsite';
+  }
+
+  return { employmentType, workArrangement };
 }
 
 function queryFirstText(root: ParentNode, selectors: string[]): string | null {
@@ -115,15 +176,34 @@ export function extractCandidateFromCardElement(
     '.job-title a',
     '[data-field="title"]'
   ]);
-  const salaryText = normalizeBossSalaryText(
-    queryFirstText(cardEl, [
-      '.job-salary',
-      '.salary',
-      '.job-info .job-salary',
-      '.job-info .salary',
-      '[data-field="salary"]'
-    ])
-  );
+  const salaryInspection = inspectBossSalaryElement(cardEl, [
+    '.job-salary',
+    '.salary',
+    '.job-info .job-salary',
+    '.job-info .salary',
+    '[data-field="salary"]'
+  ]);
+  const rawSalaryCandidate = salaryInspection.normalizedText;
+  const parsedSalary = parseSalaryText(rawSalaryCandidate);
+  // 若文本不含数字（如“面议”）或为无效掩码，salaryText 对外仅保留真实可见有效薪资描述
+  const salaryText =
+    rawSalaryCandidate && (parsedSalary !== null || /\d|面议|面谈/.test(rawSalaryCandidate))
+      ? rawSalaryCandidate
+      : null;
+
+  let salaryStatus: SalaryParseStatus = 'missing';
+  if (salaryInspection.hasFontObfuscation) {
+    salaryStatus = 'font_obfuscated';
+  } else if (parsedSalary) {
+    salaryStatus =
+      parsedSalary.unit === 'day'
+        ? 'parsed_day'
+        : parsedSalary.unit === 'hour'
+          ? 'parsed_hour'
+          : 'parsed_month';
+  } else if (rawSalaryCandidate) {
+    salaryStatus = 'unparseable';
+  }
   const city = queryFirstText(cardEl, [
     '.company-location',
     '.job-area',
@@ -179,12 +259,22 @@ export function extractCandidateFromCardElement(
       t !== educationText &&
       !EXP_TAG_RE.test(t) &&
       !EDU_TAG_RE.test(t) &&
-      !/^(?:全职|兼职|实习|远程)$/.test(t)
+      !/^(?:全职|兼职|实习|远程|远程办公|居家办公|现场办公|混合办公)$/.test(t)
   );
 
-  const workType =
-    (cardEl.getAttribute('data-work-type') as WorkType | null) ??
-    detectExplicitWorkType(title, rawJobTags, salaryText);
+  const detectedAttrs = detectExplicitWorkAttributes(title, rawJobTags, description, salaryText);
+  const legacyAttr = cardEl.getAttribute('data-work-type') as WorkType | null;
+  const employmentType: EmploymentType | null =
+    (cardEl.getAttribute('data-employment-type') as EmploymentType | null) ??
+    (legacyAttr === 'full_time' || legacyAttr === 'part_time' || legacyAttr === 'internship'
+      ? legacyAttr
+      : null) ??
+    detectedAttrs.employmentType;
+
+  const workArrangement: WorkArrangement | null =
+    (cardEl.getAttribute('data-work-arrangement') as WorkArrangement | null) ??
+    (legacyAttr === 'remote' ? 'remote' : null) ??
+    detectedAttrs.workArrangement;
 
   let recruiterName: string | null = recruiterRaw;
   let recruiterTitle: string | null = queryFirstText(cardEl, ['[data-field="recruiter-title"]']);
@@ -197,15 +287,14 @@ export function extractCandidateFromCardElement(
     }
   }
 
-  const parsedSalary = parseSalaryText(salaryText);
-
   const missingFields: string[] = [];
   if (!title) missingFields.push('岗位名称');
-  if (!salaryText) missingFields.push('薪资范围');
+  if (!parsedSalary) missingFields.push('薪资范围');
   if (!city) missingFields.push('工作地区');
   if (!experienceText) missingFields.push('经验要求');
   if (!educationText) missingFields.push('学历要求');
-  if (!workType) missingFields.push('工作性质');
+  if (!employmentType) missingFields.push('工作性质');
+  if (!workArrangement) missingFields.push('办公方式');
   if (!companyName) missingFields.push('企业名称');
   if (!industry) missingFields.push('所属行业');
   if (skills.length === 0) missingFields.push('技能标签');
@@ -222,10 +311,12 @@ export function extractCandidateFromCardElement(
     title,
     salaryText,
     parsedSalary,
+    salaryStatus,
     city,
     experienceText,
     educationText,
-    workType,
+    employmentType,
+    workArrangement,
     companyName,
     industry,
     companyScale,
@@ -247,17 +338,33 @@ export function scanLoadedJobCandidates(
   const nodes = queryUniqueJobCardElements(root);
   const results: Array<{ element: HTMLElement; candidate: JobCandidate }> = [];
 
-  nodes.forEach((el, idx) => {
+  // 先读取当前容器内已分配的最大原始序号，确保动态滚动新增的岗位始终获得严格递增的原始序号
+  let maxAssignedOrder = -1;
+  for (const el of nodes) {
+    const attr = el.getAttribute('data-jobshield-orig-order');
+    if (attr !== null) {
+      const num = Number(attr);
+      if (Number.isFinite(num) && num > maxAssignedOrder) {
+        maxAssignedOrder = num;
+      }
+    }
+  }
+
+  for (const el of nodes) {
     const existingOrderAttr = el.getAttribute('data-jobshield-orig-order');
-    const order = existingOrderAttr !== null ? Number(existingOrderAttr) : idx;
-    if (existingOrderAttr === null) {
+    let order: number;
+    if (existingOrderAttr !== null && Number.isFinite(Number(existingOrderAttr))) {
+      order = Number(existingOrderAttr);
+    } else {
+      maxAssignedOrder += 1;
+      order = maxAssignedOrder;
       el.setAttribute('data-jobshield-orig-order', String(order));
     }
     results.push({
       element: el,
       candidate: extractCandidateFromCardElement(el, order)
     });
-  });
+  }
 
   return results;
 }

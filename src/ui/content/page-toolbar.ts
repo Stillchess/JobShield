@@ -1,9 +1,14 @@
 import type { JobDiscoveryAssessment, SortMode } from '../../types/discovery';
 import { LocalStore } from '../../core/storage/local-store';
 import { formatSortModeLabel } from '../../features/discovery/job-ranking';
+import { hasConfiguredUserPreferences } from '../../features/discovery/preference-model';
 import { RestoreController } from '../../features/filtering/restore-controller';
 import { WhitelistManager } from '../../features/filtering/whitelist';
-import { mountControlPanel, type PanelTabId } from '../panel/panel-app';
+import {
+  mountControlPanel,
+  type ControlPanelHandle,
+  type PanelTabId
+} from '../panel/panel-app';
 
 export const TOOLBAR_HOST_ID = 'jobshield-floating-toolbar-host';
 
@@ -18,55 +23,64 @@ const TOOLBAR_CSS = `
 .js-float-bar {
   position: fixed;
   right: 16px;
-  bottom: 18px;
+  bottom: 16px;
   z-index: 2147483640;
-  background: #0f172a;
+  background: rgba(15, 23, 42, 0.94);
+  backdrop-filter: blur(6px);
   color: #f8fafc;
   border-radius: 999px;
-  padding: 6px 12px;
-  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.25);
+  padding: 5px 10px;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.22);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .js-pill-btn {
   appearance: none;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.09);
   color: #f8fafc;
   border-radius: 999px;
-  padding: 3px 9px;
-  font-size: 11.5px;
+  padding: 3px 8px;
+  font-size: 11px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .js-pill-btn:hover {
   background: rgba(255, 255, 255, 0.2);
 }
 
+.js-pill-btn.needs-pref {
+  border-color: #38bdf8;
+  color: #bae6fd;
+}
+
 .js-sort-select {
   background: #1e293b;
   color: #f8fafc;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 6px;
-  padding: 2px 6px;
-  font-size: 11.5px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-size: 11px;
+  cursor: pointer;
 }
 
+/* 紧凑侧浮窗（宽度由 560px 收敛至 392px，避免遮挡 BOSS 右侧职位详情与立即沟通按钮） */
 .js-drawer-backdrop {
   position: fixed;
   right: 16px;
-  bottom: 60px;
-  width: 560px;
-  max-width: calc(100vw - 32px);
-  max-height: 78vh;
+  bottom: 54px;
+  width: 392px;
+  max-width: calc(100vw - 28px);
+  max-height: min(620px, 72vh);
   overflow-y: auto;
   z-index: 2147483641;
   background: #f8fafc;
   border: 1px solid #cbd5e1;
   border-radius: 12px;
-  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.28);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.24);
 }
 
 .js-drawer-hidden {
@@ -75,14 +89,16 @@ const TOOLBAR_CSS = `
 `;
 
 /**
- * 页面右下角轻量 Shadow DOM 悬浮快捷栏与内嵌控制抽屉：
- * 让用户在当前招聘页面随时查看已隐藏数量、一键打开恢复入口或切换本地岗位排序
+ * 页面右下角轻量 Shadow DOM 悬浮胶囊与紧凑辅助设置抽屉：
+ * - 日常岗位发现直接在 BOSS 卡片上轻量呈现，无需打开大型控制面板
+ * - 严格管理 store.subscribe 与子面板生命周期，unmount 时彻底释放
  */
 export class PageToolbar {
   private hostEl: HTMLElement | null = null;
   private drawerOpen = false;
   private syncBarFn: (() => void) | null = null;
-  private refreshPanelFn: (() => Promise<void>) | null = null;
+  private panelHandle: ControlPanelHandle | null = null;
+  private unsubscribeStore: (() => void) | null = null;
   private readonly store: LocalStore;
   private readonly restoreController: RestoreController;
   private readonly whitelistManager: WhitelistManager;
@@ -126,6 +142,7 @@ export class PageToolbar {
         items: this.getAssessments()
       })
     });
+    this.panelHandle = panelHandle;
 
     const bar = doc.createElement('div');
     bar.className = 'js-float-bar';
@@ -161,16 +178,18 @@ export class PageToolbar {
     panelBtn.type = 'button';
     panelBtn.className = 'js-pill-btn';
     panelBtn.setAttribute('data-testid', 'toolbar-toggle-drawer');
-    panelBtn.textContent = '控制面板';
 
     const syncBarText = () => {
       const settings = this.store.getFilterSettings();
       const hiddenCount = this.restoreController.getActiveHiddenRecords().length;
       const { sortMode } = this.store.getDiscoveryState();
+      const hasPrefs = hasConfiguredUserPreferences(this.store.getUserPreferences());
 
       statusBtn.textContent = settings.enabled ? '🛡️ 拦截开启' : '⏸️ 拦截已暂停';
       hiddenBtn.textContent = `已隐藏 ${hiddenCount} 条（恢复）`;
       sortSelect.value = sortMode;
+      panelBtn.textContent = hasPrefs ? '偏好与设置' : '配置求职偏好';
+      panelBtn.classList.toggle('needs-pref', !hasPrefs);
     };
 
     const toggleDrawerToTab = async (tab?: PanelTabId) => {
@@ -203,7 +222,12 @@ export class PageToolbar {
     });
 
     panelBtn.addEventListener('click', () => {
-      void toggleDrawerToTab();
+      const hasPrefs = hasConfiguredUserPreferences(this.store.getUserPreferences());
+      if (!this.drawerOpen && !hasPrefs) {
+        void toggleDrawerToTab('job-discovery');
+      } else {
+        void toggleDrawerToTab();
+      }
     });
 
     bar.appendChild(statusBtn);
@@ -218,9 +242,8 @@ export class PageToolbar {
     this.hostEl = host;
 
     this.syncBarFn = syncBarText;
-    this.refreshPanelFn = panelHandle.refresh;
     syncBarText();
-    this.store.subscribe(() => {
+    this.unsubscribeStore = this.store.subscribe(() => {
       syncBarText();
     });
 
@@ -229,15 +252,19 @@ export class PageToolbar {
 
   public async refresh(): Promise<void> {
     this.syncBarFn?.();
-    if (this.drawerOpen && this.refreshPanelFn) {
-      await this.refreshPanelFn();
+    if (this.drawerOpen && this.panelHandle) {
+      await this.panelHandle.refresh();
     }
   }
 
   public unmount(): void {
+    this.unsubscribeStore?.();
+    this.unsubscribeStore = null;
+    this.panelHandle?.unmount();
+    this.panelHandle = null;
     this.hostEl?.remove();
     this.hostEl = null;
     this.syncBarFn = null;
-    this.refreshPanelFn = null;
+    this.drawerOpen = false;
   }
 }

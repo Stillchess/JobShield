@@ -1,5 +1,6 @@
 import type { JobDiscoveryAssessment } from '../types/discovery';
 import { scanBossDomTargets } from '../core/dom/boss-adapter';
+import { waitForRecruitmentDomReady } from '../core/dom/spa-observer';
 import { LocalStore } from '../core/storage/local-store';
 import { scanLoadedJobCandidates } from '../features/discovery/job-candidate';
 import { JobMatcher } from '../features/discovery/job-matcher';
@@ -20,9 +21,16 @@ export interface JobShieldRuntimeOptions {
   observeMutations?: boolean;
 }
 
+type RuntimeMessageHandler = (
+  msg: { type?: string },
+  sender: chrome.runtime.MessageSender,
+  sendResponse: (response: unknown) => void
+) => boolean;
+
 /**
- * JobShield Content Script 核心运行时协调器：
- * 串联风险拦截引擎、无损可恢复隐藏控制器、白名单、优质岗位三分离评估器与本地无损排序器
+ * JobShield Content Script 核心运行时协调器（JobShield 2.0）：
+ * - 用户只需配置一次求职偏好，正常浏览 BOSS 页面时后台自动增量分析风险与匹配度
+ * - 完整管理 store.subscribe、MutationObserver、SPA 路由监听与消息通道的生命周期清理
  */
 export class JobShieldRuntime {
   public readonly doc: Document;
@@ -34,16 +42,27 @@ export class JobShieldRuntime {
   public readonly jobMatcher: JobMatcher;
   public readonly rankingController: JobRankingController;
 
+  private readonly ownsStore: boolean;
   private toolbar: PageToolbar | null = null;
   private observer: MutationObserver | null = null;
+  private unsubscribeStore: (() => void) | null = null;
+  private runtimeMessageListener: RuntimeMessageHandler | null = null;
+  private popstateListener: (() => void) | null = null;
+  private hashchangeListener: (() => void) | null = null;
+  private lastObservedHref = '';
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private isScanning = false;
+  private pendingRescan = false;
+  private started = false;
+  private lastHydrateError: Error | null = null;
   private latestAssessments: JobDiscoveryAssessment[] = [];
+  private trackedCandidateElements: HTMLElement[] = [];
   private readonly mountToolbarFlag: boolean;
   private readonly observeMutationsFlag: boolean;
 
   constructor(options?: JobShieldRuntimeOptions) {
     this.doc = options?.doc ?? document;
+    this.ownsStore = !options?.store;
     this.store = options?.store ?? new LocalStore();
     this.filterEngine = new FilterEngine();
     this.whitelistManager = new WhitelistManager(this.store);
@@ -61,8 +80,21 @@ export class JobShieldRuntime {
     this.bindControllerHooks();
   }
 
+  public getLastHydrateError(): Error | null {
+    return this.lastHydrateError;
+  }
+
   public async start(): Promise<void> {
-    await this.store.hydrate();
+    if (this.started) return;
+    this.started = true;
+
+    try {
+      await this.store.hydrate();
+      this.lastHydrateError = null;
+    } catch (err) {
+      this.lastHydrateError = err instanceof Error ? err : new Error(String(err));
+      console.error('[JobShield] 本地配置读取失败：', this.lastHydrateError.message);
+    }
 
     if (this.mountToolbarFlag) {
       this.toolbar = new PageToolbar({
@@ -74,11 +106,18 @@ export class JobShieldRuntime {
       this.toolbar.mount(this.doc);
     }
 
+    this.lastObservedHref = this.doc.defaultView?.location?.href ?? '';
+
+    // 若动态 SPA 首屏尚未渲染完岗位容器，轻量等待首批节点就绪（不阻塞已就绪文档）
+    await waitForRecruitmentDomReady(this.doc, {
+      timeoutMs: this.observeMutationsFlag ? 600 : 0
+    });
+    if (!this.started) return;
+
     await this.scanAndApply();
 
-    // 监听用户修改设置、偏好、白名单或本地排序方式 -> 立即生效！
-    this.store.subscribe((changedKeys) => {
-      // 避免扫描过程中写入 hiddenRecords 引发递归重入
+    // 监听用户修改设置、求职偏好、白名单或本地排序方式 -> 立即重新评估当前已加载岗位！
+    this.unsubscribeStore = this.store.subscribe((changedKeys) => {
       if (this.isScanning && changedKeys.length === 1 && changedKeys[0] === 'hiddenRecords') {
         return;
       }
@@ -88,8 +127,29 @@ export class JobShieldRuntime {
     if (this.observeMutationsFlag && this.doc.body) {
       this.observer = new MutationObserver((mutations) => {
         if (this.isScanning) return;
-        const hasExternalChange = mutations.some((m) => !this.isInternalPluginNode(m.target));
+        const hasExternalChange = mutations.some((m) => {
+          if (this.isInternalPluginNode(m.target)) return false;
+          // 若仅是插件自身挂载/移除子节点（如内联标签），跳过无效重扫
+          if (m.type === 'childList') {
+            const changedNodes = [...Array.from(m.addedNodes), ...Array.from(m.removedNodes)];
+            if (
+              changedNodes.length > 0 &&
+              changedNodes.every((n) => this.isInternalPluginNode(n))
+            ) {
+              return false;
+            }
+          }
+          return true;
+        });
         if (!hasExternalChange) return;
+
+        // 检测隔离世界下 Vue Router pushState/replaceState 引发的 SPA URL 切换
+        const currentHref = this.doc.defaultView?.location?.href ?? '';
+        if (currentHref && currentHref !== this.lastObservedHref) {
+          this.handleSpaRouteTransition(currentHref);
+          return;
+        }
+
         this.scheduleDebouncedScan();
       });
 
@@ -99,44 +159,103 @@ export class JobShieldRuntime {
       });
     }
 
+    const win = this.doc.defaultView;
+    if (win) {
+      this.popstateListener = () => {
+        this.handleSpaRouteTransition(win.location?.href ?? '');
+      };
+      this.hashchangeListener = () => {
+        this.handleSpaRouteTransition(win.location?.href ?? '');
+      };
+      win.addEventListener('popstate', this.popstateListener);
+      win.addEventListener('hashchange', this.hashchangeListener);
+    }
+
     this.bindExtensionMessageChannel();
   }
 
+  /**
+   * 停止页面运行时：清理所有定时器、MutationObserver、Store 订阅、路由监听与视觉注入状态
+   */
   public stop(): void {
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
     }
+
     this.observer?.disconnect();
     this.observer = null;
+
+    this.unsubscribeStore?.();
+    this.unsubscribeStore = null;
+
+    const win = this.doc.defaultView;
+    if (win && this.popstateListener) {
+      win.removeEventListener('popstate', this.popstateListener);
+    }
+    if (win && this.hashchangeListener) {
+      win.removeEventListener('hashchange', this.hashchangeListener);
+    }
+    this.popstateListener = null;
+    this.hashchangeListener = null;
+
+    if (
+      this.runtimeMessageListener &&
+      typeof chrome !== 'undefined' &&
+      chrome.runtime?.onMessage?.removeListener
+    ) {
+      chrome.runtime.onMessage.removeListener(this.runtimeMessageListener);
+    }
+    this.runtimeMessageListener = null;
+
     this.toolbar?.unmount();
     this.toolbar = null;
+
+    this.hideController.clearAll();
+    if (this.trackedCandidateElements.length > 0) {
+      this.rankingController.restoreOriginalOrder(this.trackedCandidateElements);
+      this.rankingController.clearAllBadges(this.trackedCandidateElements);
+      this.trackedCandidateElements = [];
+    }
+
+    if (this.ownsStore) {
+      this.store.dispose();
+    }
+
+    this.started = false;
   }
 
   /**
-   * 扫描当前页面已加载的真实可见节点并应用风险过滤与优质岗位评估排序
+   * 扫描当前页面已加载的真实可见节点并应用风险过滤、轻量岗位匹配标记与本地排序
    */
   public async scanAndApply(): Promise<{
     scannedCount: number;
     assessments: JobDiscoveryAssessment[];
   }> {
+    if (this.isScanning) {
+      this.pendingRescan = true;
+      return {
+        scannedCount: 0,
+        assessments: this.latestAssessments
+      };
+    }
+
     this.isScanning = true;
     try {
       const settings = this.store.getFilterSettings();
       const preferences = this.store.getUserPreferences();
       const { sortMode } = this.store.getDiscoveryState();
 
-      // 若用户暂停了自动过滤，立即清理现有自动拦截视觉状态（不继续拦截）
+      // 若用户暂停了自动防护，立即恢复原始页面显示（清理拦截、排序与卡片高亮）
       if (!settings.enabled) {
         this.hideController.clearAll();
       }
 
-      // 1. 扫描所有可识别的页面内容（岗位卡片、详情区、沟通招呼）
       const pathname = this.doc.defaultView?.location?.pathname ?? '';
       const domTargets = scanBossDomTargets(this.doc, pathname);
 
-      // 2. 先对当前已加载岗位列表进行优质岗位发现评估（提取优质岗位保护信号）
       const loadedCandidates = scanLoadedJobCandidates(this.doc);
+      this.trackedCandidateElements = loadedCandidates.map((c) => c.element);
       const candidateByElement = new Map<HTMLElement, RankableDomJob>();
       const rankableJobs: RankableDomJob[] = [];
 
@@ -153,7 +272,6 @@ export class JobShieldRuntime {
         rankableJobs.push(rankEntry);
       }
 
-      // 3. 应用智能招聘拦截（岗位卡片、详情页、沟通招呼统一覆盖）
       for (const target of domTargets) {
         const matchedCandidate = candidateByElement.get(target.element);
         const isHighValue =
@@ -188,9 +306,16 @@ export class JobShieldRuntime {
         }
       }
 
-      // 4. 应用当前已加载岗位的本地无损排序与三分离评分标签
-      const ranked = this.rankingController.applyLocalRankingAndBadges(rankableJobs, sortMode);
-      this.latestAssessments = ranked.map((r) => r.assessment);
+      // 插件暂停时同时恢复排序与岗位标记，完全还原 BOSS 原始页面展示
+      if (!settings.enabled) {
+        this.rankingController.restoreOriginalOrder(this.trackedCandidateElements);
+        this.rankingController.clearAllBadges(this.trackedCandidateElements);
+        this.latestAssessments = rankableJobs.map((r) => r.assessment);
+      } else {
+        const ranked = this.rankingController.applyLocalRankingAndBadges(rankableJobs, sortMode);
+        this.latestAssessments = ranked.map((r) => r.assessment);
+      }
+
       await this.toolbar?.refresh();
 
       return {
@@ -199,6 +324,10 @@ export class JobShieldRuntime {
       };
     } finally {
       this.isScanning = false;
+      if (this.pendingRescan && this.started) {
+        this.pendingRescan = false;
+        void this.scanAndApply();
+      }
     }
   }
 
@@ -231,6 +360,16 @@ export class JobShieldRuntime {
     });
   }
 
+  private handleSpaRouteTransition(nextHref: string): void {
+    this.lastObservedHref = nextHref;
+    // 路由切换时还原旧列表容器样式，随后防抖重扫新路由下渲染的岗位节点
+    const disconnectedCards = this.trackedCandidateElements.filter((el) => !el.isConnected);
+    if (disconnectedCards.length > 0) {
+      this.rankingController.restoreOriginalOrder(disconnectedCards);
+    }
+    this.scheduleDebouncedScan();
+  }
+
   private scheduleDebouncedScan(): void {
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
@@ -247,13 +386,21 @@ export class JobShieldRuntime {
       node.id === 'jobshield-floating-toolbar-host' ||
       node.hasAttribute('data-jobshield-host') ||
       node.hasAttribute('data-jobshield-discovery-host') ||
-      Boolean(node.closest('[data-jobshield-host="true"], [data-jobshield-discovery-host="true"], #jobshield-floating-toolbar-host'))
+      Boolean(
+        node.closest(
+          '[data-jobshield-host="true"], [data-jobshield-discovery-host="true"], #jobshield-floating-toolbar-host'
+        )
+      )
     );
   }
 
   private bindExtensionMessageChannel(): void {
-    if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
-      chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (
+      !this.runtimeMessageListener &&
+      typeof chrome !== 'undefined' &&
+      chrome.runtime?.onMessage
+    ) {
+      this.runtimeMessageListener = (msg, _sender, sendResponse) => {
         if (msg?.type === 'JOBSHIELD_QUERY_PAGE_ASSESSMENTS') {
           sendResponse({
             ok: true,
@@ -262,7 +409,8 @@ export class JobShieldRuntime {
           return true;
         }
         return false;
-      });
+      };
+      chrome.runtime.onMessage.addListener(this.runtimeMessageListener);
     }
   }
 }
