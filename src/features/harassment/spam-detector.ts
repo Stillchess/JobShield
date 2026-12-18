@@ -63,6 +63,7 @@ export class SpamDetector {
   public evaluateMessage(params: {
     text: string;
     recruiterId?: string | null;
+    messageKey?: string | null;
     timestamp?: number;
     ignoredRuleIds?: ReadonlySet<string>;
     recordHistory?: boolean;
@@ -70,6 +71,7 @@ export class SpamDetector {
     const {
       text,
       recruiterId,
+      messageKey = null,
       timestamp = Date.now(),
       ignoredRuleIds = new Set<string>(),
       recordHistory = true
@@ -84,11 +86,12 @@ export class SpamDetector {
     const simResult = this.similarityDetector.detectTemplateSimilarity(
       text,
       recruiterId,
-      historySnapshot
+      historySnapshot,
+      messageKey
     );
 
     const dedupResult = recordHistory
-      ? this.deduplicator.checkAndRecord(text, recruiterId, timestamp)
+      ? this.deduplicator.checkAndRecord(text, recruiterId, timestamp, messageKey)
       : {
           isExactDuplicate: false,
           sameRecruiterRepeatCount: 0,

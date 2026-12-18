@@ -131,6 +131,8 @@ export const PANEL_SHARED_CSS = `
   padding: 5px 10px;
   border-radius: 6px;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .js-primary-btn.danger-outline {
@@ -148,6 +150,8 @@ export const PANEL_SHARED_CSS = `
   padding: 5px 9px;
   border-radius: 6px;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .js-primary-btn:disabled,

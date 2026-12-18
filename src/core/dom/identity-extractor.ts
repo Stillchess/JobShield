@@ -1,7 +1,8 @@
 import type { ContentIdentity, ContentType } from '../../types/risk';
 
 const JOB_DETAIL_HREF_RE = /\/job_detail\/([a-zA-Z0-9~._-]+)\.html/;
-const BOSS_ID_HREF_RE = /\/(?:boss|gongsi|gongsir)\/([a-zA-Z0-9~._-]+)\.html/;
+const BOSS_ID_HREF_RE = /\/boss\/([a-zA-Z0-9~._-]+)\.html/;
+const COMPANY_ID_HREF_RE = /\/(?:gongsi|gongsir)\/([a-zA-Z0-9~._-]+)\.html/;
 
 function cleanAttr(val: string | null | undefined): string | null {
   if (!val) return null;
@@ -96,7 +97,16 @@ export function extractJobDetailIdentity(
     cleanAttr(detailEl.getAttribute('data-encrypt-jobid')) ??
     cleanAttr(detailEl.getAttribute('data-jobid'));
 
-  const stableRaw = (urlMatch && cleanAttr(urlMatch[1])) || attrId;
+  let innerLinkId: string | null = null;
+  const detailLink = detailEl.querySelector<HTMLAnchorElement>('a[href*="/job_detail/"]');
+  if (detailLink) {
+    const m = JOB_DETAIL_HREF_RE.exec(detailLink.getAttribute('href') ?? '');
+    if (m && cleanAttr(m[1])) {
+      innerLinkId = m[1].trim();
+    }
+  }
+
+  const stableRaw = (urlMatch && cleanAttr(urlMatch[1])) || attrId || innerLinkId;
   const recruiterId = extractRecruiterId(detailEl, meta?.companyName, meta?.recruiterName);
 
   if (stableRaw) {
@@ -199,6 +209,18 @@ export function extractRecruiterId(
 
   if (companyName?.trim() && recruiterName?.trim()) {
     return `recruiter:${companyName.trim()}::${recruiterName.trim()}`;
+  }
+
+  const companyLink = rootEl.querySelector<HTMLAnchorElement>('a[href*="/gongsi/"], a[href*="/gongsir/"]');
+  if (companyLink) {
+    const m = COMPANY_ID_HREF_RE.exec(companyLink.getAttribute('href') ?? '');
+    if (m && cleanAttr(m[1])) {
+      return `recruiter:company_${m[1].trim()}`;
+    }
+  }
+
+  if (companyName?.trim()) {
+    return `recruiter:company_${companyName.trim()}`;
   }
 
   return null;

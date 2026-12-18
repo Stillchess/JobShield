@@ -1,4 +1,5 @@
 export interface SeenMessageRecord {
+  messageKey: string | null;
   fingerprint: string;
   normalizedText: string;
   recruiterId: string;
@@ -47,7 +48,8 @@ export class MessageDeduplicator {
   public checkAndRecord(
     text: string,
     recruiterId: string | null | undefined,
-    now: number = Date.now()
+    now: number = Date.now(),
+    messageKey: string | null = null
   ): DeduplicationCheckResult {
     this.pruneExpired(now);
 
@@ -64,12 +66,20 @@ export class MessageDeduplicator {
 
     const effectiveRecruiter = recruiterId?.trim() || 'unknown_recruiter';
     const fingerprint = hashFingerprint(normalizedText);
+    const cleanKey = messageKey?.trim() || null;
 
     let sameRecruiterRepeatCount = 0;
     const otherRecruiters = new Set<string>();
     let sameRecruiterHasPreviousDistinctMsg = false;
+    let alreadyRecordedSameKey = false;
 
     for (const rec of this.records) {
+      // 同一条 DOM 消息在页面重扫描（MutationObserver / 设置变更重算）时绝不能与自身比对判为重复刷屏
+      if (cleanKey && rec.messageKey === cleanKey) {
+        alreadyRecordedSameKey = true;
+        continue;
+      }
+
       if (rec.fingerprint === fingerprint) {
         if (rec.recruiterId === effectiveRecruiter) {
           sameRecruiterRepeatCount++;
@@ -90,15 +100,18 @@ export class MessageDeduplicator {
       sameRecruiterHasPreviousDistinctMsg &&
       NORMAL_WORK_SUPPLEMENT_RE.test(text);
 
-    this.records.push({
-      fingerprint,
-      normalizedText,
-      recruiterId: effectiveRecruiter,
-      timestamp: now
-    });
+    if (!alreadyRecordedSameKey) {
+      this.records.push({
+        messageKey: cleanKey,
+        fingerprint,
+        normalizedText,
+        recruiterId: effectiveRecruiter,
+        timestamp: now
+      });
 
-    if (this.records.length > this.maxRecords) {
-      this.records.splice(0, this.records.length - this.maxRecords);
+      if (this.records.length > this.maxRecords) {
+        this.records.splice(0, this.records.length - this.maxRecords);
+      }
     }
 
     return {

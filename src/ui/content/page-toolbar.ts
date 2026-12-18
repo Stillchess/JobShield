@@ -81,6 +81,8 @@ const TOOLBAR_CSS = `
 export class PageToolbar {
   private hostEl: HTMLElement | null = null;
   private drawerOpen = false;
+  private syncBarFn: (() => void) | null = null;
+  private refreshPanelFn: (() => Promise<void>) | null = null;
   private readonly store: LocalStore;
   private readonly restoreController: RestoreController;
   private readonly whitelistManager: WhitelistManager;
@@ -215,6 +217,8 @@ export class PageToolbar {
     (doc.body ?? doc.documentElement).appendChild(host);
     this.hostEl = host;
 
+    this.syncBarFn = syncBarText;
+    this.refreshPanelFn = panelHandle.refresh;
     syncBarText();
     this.store.subscribe(() => {
       syncBarText();
@@ -223,8 +227,17 @@ export class PageToolbar {
     return host;
   }
 
+  public async refresh(): Promise<void> {
+    this.syncBarFn?.();
+    if (this.drawerOpen && this.refreshPanelFn) {
+      await this.refreshPanelFn();
+    }
+  }
+
   public unmount(): void {
     this.hostEl?.remove();
     this.hostEl = null;
+    this.syncBarFn = null;
+    this.refreshPanelFn = null;
   }
 }

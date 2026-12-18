@@ -77,7 +77,11 @@ export class JobShieldRuntime {
     await this.scanAndApply();
 
     // 监听用户修改设置、偏好、白名单或本地排序方式 -> 立即生效！
-    this.store.subscribe(() => {
+    this.store.subscribe((changedKeys) => {
+      // 避免扫描过程中写入 hiddenRecords 引发递归重入
+      if (this.isScanning && changedKeys.length === 1 && changedKeys[0] === 'hiddenRecords') {
+        return;
+      }
       void this.scanAndApply();
     });
 
@@ -187,6 +191,7 @@ export class JobShieldRuntime {
       // 4. 应用当前已加载岗位的本地无损排序与三分离评分标签
       const ranked = this.rankingController.applyLocalRankingAndBadges(rankableJobs, sortMode);
       this.latestAssessments = ranked.map((r) => r.assessment);
+      await this.toolbar?.refresh();
 
       return {
         scannedCount: domTargets.length,
@@ -265,7 +270,8 @@ export class JobShieldRuntime {
 if (
   typeof window !== 'undefined' &&
   typeof document !== 'undefined' &&
-  window.location?.hostname?.endsWith('zhipin.com')
+  (window.location?.hostname?.endsWith('zhipin.com') ||
+    document.documentElement?.hasAttribute('data-jobshield-testbench'))
 ) {
   const runtime = new JobShieldRuntime();
   void runtime.start();

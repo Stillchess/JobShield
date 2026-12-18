@@ -1,4 +1,9 @@
 import type { JobCandidate, ParsedSalary, WorkType } from '../../types/discovery';
+import {
+  extractCompanyAndRecruiter,
+  normalizeBossSalaryText,
+  queryUniqueJobCardElements
+} from '../../core/dom/boss-adapter';
 import { extractJobCardIdentity } from '../../core/dom/identity-extractor';
 
 const EXP_TAG_RE = /^(?:经验不限|在校\/应届|应届生|在校生|\d+\s*[-~]\s*\d+\s*年|\d+\s*年以上|\d+\s*年以内|1年以内)$/;
@@ -11,12 +16,17 @@ export function parseSalaryText(raw: string | null | undefined): ParsedSalary | 
   const monthsMatch = cleaned.match(/[·*×]\s*(\d{2})\s*薪/);
   const months = monthsMatch ? Number(monthsMatch[1]) : 12;
 
-  // 1. 标准月薪 K：如 "15-25K"、"18-30K·15薪"
+  // 1. 标准月薪 K：如 "15-25K"、"18-30K·15薪"（附加合理性校验防止反爬字体乱序导致 minK > maxK）
   const kMatch = cleaned.match(/(\d+(?:\.\d+)?)\s*[-~至]\s*(\d+(?:\.\d+)?)\s*[kK千]/);
   if (kMatch) {
+    const minK = Number(kMatch[1]);
+    const maxK = Number(kMatch[2]);
+    if (minK <= 0 || maxK < minK || maxK > 500 || months < 12 || months > 36) {
+      return null;
+    }
     return {
-      minK: Number(kMatch[1]),
-      maxK: Number(kMatch[2]),
+      minK,
+      maxK,
       months,
       unit: 'month_k',
       raw: cleaned
@@ -105,26 +115,22 @@ export function extractCandidateFromCardElement(
     '.job-title a',
     '[data-field="title"]'
   ]);
-  const salaryText = queryFirstText(cardEl, [
-    '.salary',
-    '.job-info .salary',
-    '[data-field="salary"]'
-  ]);
+  const salaryText = normalizeBossSalaryText(
+    queryFirstText(cardEl, [
+      '.job-salary',
+      '.salary',
+      '.job-info .job-salary',
+      '.job-info .salary',
+      '[data-field="salary"]'
+    ])
+  );
   const city = queryFirstText(cardEl, [
+    '.company-location',
     '.job-area',
     '.job-area-wrapper .job-area',
     '[data-field="city"]'
   ]);
-  const companyName = queryFirstText(cardEl, [
-    '.company-name a',
-    '.company-name',
-    '[data-field="company"]'
-  ]);
-  const recruiterRaw = queryFirstText(cardEl, [
-    '.info-public',
-    '.boss-name',
-    '[data-field="recruiter"]'
-  ]);
+  const { companyName, recruiterName: recruiterRaw } = extractCompanyAndRecruiter(cardEl);
   const description = queryFirstText(cardEl, [
     '.job-card-footer .info-desc',
     '.job-desc',
@@ -238,8 +244,7 @@ export function extractCandidateFromCardElement(
 export function scanLoadedJobCandidates(
   root: ParentNode = document
 ): Array<{ element: HTMLElement; candidate: JobCandidate }> {
-  const selector = 'li.job-card-wrapper, li.job-card-box, [data-jobshield-role="job-card"]';
-  const nodes = Array.from(root.querySelectorAll<HTMLElement>(selector));
+  const nodes = queryUniqueJobCardElements(root);
   const results: Array<{ element: HTMLElement; candidate: JobCandidate }> = [];
 
   nodes.forEach((el, idx) => {

@@ -58,39 +58,10 @@ export class FilterEngine {
       };
     }
 
-    // 2. 用户手动恢复的内容保持显示
-    if (options?.isManuallyRestored) {
-      return {
-        action: 'PASS',
-        riskLevel: 'NONE',
-        scores: { ...ZERO_SCORES },
-        evidences: [],
-        negatedSignals: [],
-        reasons: ['用户已手动恢复显示该内容'],
-        summary: '已由用户手动恢复显示',
-        bypassedBy: 'manually_restored'
-      };
-    }
-
-    // 3. 白名单优先级高于普通过滤规则，但必须携带非安全认证说明
-    if (options?.isWhitelisted) {
-      return {
-        action: 'PASS',
-        riskLevel: 'NONE',
-        scores: { ...ZERO_SCORES },
-        evidences: [],
-        negatedSignals: [],
-        reasons: ['当前招聘方或内容位于用户白名单中'],
-        summary: '白名单放行（注意：白名单不代表安全认证）',
-        bypassedBy: 'whitelist',
-        whitelistSafetyNotice: WHITELIST_SAFETY_DISCLAIMER
-      };
-    }
-
     const ignoredSet = new Set(settings.ignoredRuleIds);
     const combinedText = [input.title, input.text].filter(Boolean).join(' ');
 
-    // 4. 四维独立评分（严禁将各维度相加充当 fraudScore）
+    // 2. 四维独立评分（即使命中白名单或手动恢复也客观计算风险分，避免让用户误以为白名单等于零风险安全认证）
     let fraudScore = 0;
     let harassmentScore = 0;
     let jobAnomalyScore = 0;
@@ -110,6 +81,7 @@ export class FilterEngine {
       const spamOut = this.spamDetector.evaluateMessage({
         text: input.text,
         recruiterId: input.identity.recruiterId,
+        messageKey: input.identity.id ?? input.identity.sessionKey ?? null,
         timestamp: input.timestamp,
         ignoredRuleIds: ignoredSet,
         // 仅对聊天消息记录时间窗口去重历史，避免普通职位卡片被当成聊天刷屏
@@ -139,6 +111,43 @@ export class FilterEngine {
       jobAnomalyScore,
       privacyScore
     };
+
+    const objectiveReasons = evidences.map((e) => `${e.ruleName}（命中：“${e.matchedText}”）`);
+
+    // 3. 白名单优先级高于普通过滤规则与恢复状态（PASS 不隐藏），保留风险评分并强制附带非安全认证警示
+    if (options?.isWhitelisted) {
+      return {
+        action: 'PASS',
+        riskLevel: evidences.length > 0 ? 'MEDIUM' : 'NONE',
+        scores,
+        evidences,
+        negatedSignals,
+        reasons:
+          objectiveReasons.length > 0
+            ? [WHITELIST_SAFETY_DISCLAIMER, ...objectiveReasons]
+            : ['当前招聘方或内容位于用户白名单中'],
+        summary: '白名单放行（注意：白名单不代表安全认证）',
+        bypassedBy: 'whitelist',
+        whitelistSafetyNotice: WHITELIST_SAFETY_DISCLAIMER
+      };
+    }
+
+    // 4. 用户手动恢复的内容保持正常显示（PASS），但保留客观风险证据供岗位发现模块提示
+    if (options?.isManuallyRestored) {
+      return {
+        action: 'PASS',
+        riskLevel: evidences.length > 0 ? 'MEDIUM' : 'NONE',
+        scores,
+        evidences,
+        negatedSignals,
+        reasons:
+          objectiveReasons.length > 0
+            ? [`已由用户手动恢复显示（原风险提示：${objectiveReasons.join('；')}）`]
+            : ['用户已手动恢复显示该内容'],
+        summary: '已由用户手动恢复显示',
+        bypassedBy: 'manually_restored'
+      };
+    }
 
     return this.arbitrateBalancedMode(input, settings, scores, evidences, negatedSignals);
   }

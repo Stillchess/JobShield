@@ -118,7 +118,8 @@ export class SimilarityDetector {
   public detectTemplateSimilarity(
     rawText: string,
     recruiterId: string | null | undefined,
-    history: ReadonlyArray<SeenMessageRecord>
+    history: ReadonlyArray<SeenMessageRecord>,
+    messageKey: string | null = null
   ): SimilarityMatchResult {
     const normalized = normalizeMessageText(rawText);
 
@@ -134,11 +135,13 @@ export class SimilarityDetector {
     }
 
     const effectiveRecruiter = recruiterId?.trim() || 'unknown_recruiter';
+    const cleanKey = messageKey?.trim() || null;
     let maxSimilarity = 0;
     let source: SimilarityMatchResult['matchedTemplateSource'] = null;
 
-    // 1. 与历史不同招聘者招呼对比（识别多号群发高度相似模板）
+    // 1. 与历史不同招聘者招呼对比（跳过当前消息自身的重扫记录）
     for (const item of history) {
+      if (cleanKey && item.messageKey === cleanKey) continue;
       if (item.normalizedText.length < this.minTemplateLength) continue;
       if (item.normalizedText === normalized) continue; // 完全重复由 deduplicator 处理
 
