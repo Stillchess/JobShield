@@ -1,3 +1,4 @@
+import {uiError} from '../../core/diagnostics';
 import type { JobDiscoveryAssessment, SortMode } from '../../types/discovery';
 import { LocalStore } from '../../core/storage/local-store';
 import { formatSortModeLabel } from '../../features/discovery/job-ranking';
@@ -210,23 +211,23 @@ export class PageToolbar {
 
     statusBtn.addEventListener('click', () => {
       const curr = this.store.getFilterSettings().enabled;
-      void this.store.updateFilterSettings({ enabled: !curr });
+      void this.store.updateFilterSettings({ enabled: !curr }).catch(uiError);
     });
 
     hiddenBtn.addEventListener('click', () => {
-      void toggleDrawerToTab('hidden-records');
+      void toggleDrawerToTab('hidden-records').catch(uiError);
     });
 
     sortSelect.addEventListener('change', () => {
-      void this.store.updateDiscoveryState({ sortMode: sortSelect.value as SortMode });
+      void this.store.updateDiscoveryState({ sortMode: sortSelect.value as SortMode }).catch(uiError);
     });
 
     panelBtn.addEventListener('click', () => {
       const hasPrefs = hasConfiguredUserPreferences(this.store.getUserPreferences());
       if (!this.drawerOpen && !hasPrefs) {
-        void toggleDrawerToTab('job-discovery');
+        void toggleDrawerToTab('job-discovery').catch(uiError);
       } else {
-        void toggleDrawerToTab();
+        void toggleDrawerToTab().catch(uiError);
       }
     });
 

@@ -1,6 +1,16 @@
+import { getBuildInfo } from '../../core/build-info';
+import {uiError} from '../../core/diagnostics';
 import type { RiskCategory } from '../../types/risk';
 import { LocalStore } from '../../core/storage/local-store';
 import { getAllRuleDefinitions } from '../../features/filtering/filter-settings';
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 
 const CATEGORY_LABELS: Record<RiskCategory, string> = {
   fraud: '高危招聘诈骗（押金/刷单/培训贷/黑灰产）',
@@ -39,7 +49,7 @@ export function renderFilterSettingsTab(
       <span class="js-status-dot ${settings.enabled ? 'active' : 'paused'}"></span>
       <span data-testid="auto-filter-status-text">${badgeText}</span>
     </div>
-    <div class="js-hint">默认采用平衡模式（V1.0）：精准拦截明确诈骗，最大程度保护正常岗位可见性，所有计算 100% 在本地完成。</div>
+    <div class="js-hint">默认采用平衡模式（Balanced Mode）：精准拦截明确诈骗，最大程度保护正常岗位可见性，所有计算 100% 在本地完成。</div>
   `;
 
   const masterToggleBtn = doc.createElement('button');
@@ -48,7 +58,7 @@ export function renderFilterSettingsTab(
   masterToggleBtn.setAttribute('data-testid', 'toggle-master-enabled');
   masterToggleBtn.textContent = settings.enabled ? '暂停自动拦截' : '恢复自动拦截';
   masterToggleBtn.addEventListener('click', () => {
-    void store.updateFilterSettings({ enabled: !settings.enabled });
+    void store.updateFilterSettings({ enabled: !settings.enabled }).catch(uiError);
   });
 
   statusHeader.appendChild(statusInfo);
@@ -92,7 +102,7 @@ export function renderFilterSettingsTab(
     checkbox.checked = settings[item.key];
     checkbox.setAttribute('data-testid', `policy-${item.key}`);
     checkbox.addEventListener('change', () => {
-      void store.updateFilterSettings({ [item.key]: checkbox.checked });
+      void store.updateFilterSettings({ [item.key]: checkbox.checked }).catch(uiError);
     });
 
     const textBox = doc.createElement('div');
@@ -126,7 +136,7 @@ export function renderFilterSettingsTab(
           ...settings.categories,
           [catKey]: cb.checked
         }
-      });
+      }).catch(uiError);
     });
 
     const span = doc.createElement('span');
@@ -170,7 +180,7 @@ export function renderFilterSettingsTab(
       const nextIgnored = isIgnored
         ? settings.ignoredRuleIds.filter((id) => id !== rule.id)
         : [...settings.ignoredRuleIds, rule.id];
-      void store.updateFilterSettings({ ignoredRuleIds: nextIgnored });
+      void store.updateFilterSettings({ ignoredRuleIds: nextIgnored }).catch(uiError);
     });
 
     ruleRow.appendChild(info);
@@ -180,4 +190,20 @@ export function renderFilterSettingsTab(
 
   rulesCard.appendChild(listEl);
   container.appendChild(rulesCard);
+
+  // 5. 版本与构建产物一致性核对卡片（严禁伪造不可用字段，缺失显示 unknown）
+  const buildInfo = getBuildInfo();
+  const versionCard = doc.createElement('section');
+  versionCard.className = 'js-card';
+  versionCard.setAttribute('data-testid', 'version-info-card');
+  versionCard.innerHTML = `
+    <div class="js-section-title">版本与构建核对信息</div>
+    <div class="js-hint" style="line-height:1.7;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;">
+      <div data-testid="version-product">JobShield 版本：${escapeHtml(buildInfo.productVersion)}</div>
+      <div data-testid="version-manifest">Manifest 版本：${escapeHtml(buildInfo.manifestVersion)}</div>
+      <div data-testid="version-build-id">Build ID：${escapeHtml(buildInfo.gitCommit)}</div>
+      <div data-testid="version-build-time">Build Time：${escapeHtml(buildInfo.buildTimestamp)}</div>
+    </div>
+  `;
+  container.appendChild(versionCard);
 }

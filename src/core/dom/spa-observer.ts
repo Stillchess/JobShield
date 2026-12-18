@@ -1,3 +1,4 @@
+import {record} from '../diagnostics';
 import { JOB_CARD_SELECTORS } from './boss-adapter';
 
 const RECRUITMENT_READY_SELECTOR = [
@@ -8,6 +9,7 @@ const RECRUITMENT_READY_SELECTOR = [
 ].join(', ');
 
 export interface WaitForContentOptions {
+  signal?: AbortSignal;
   timeoutMs?: number;
 }
 
@@ -26,7 +28,7 @@ export function waitForRecruitmentDomReady(
 
   const timeoutMs = options?.timeoutMs ?? 1500;
   const observeRoot = doc.body ?? doc.documentElement;
-  if (!observeRoot || timeoutMs <= 0) {
+  if (options?.signal?.aborted || !observeRoot || timeoutMs <= 0) {
     return Promise.resolve(false);
   }
 
@@ -42,6 +44,8 @@ export function waitForRecruitmentDomReady(
         timer = null;
       }
       obs.disconnect();
+      options?.signal?.removeEventListener('abort', cancel);
+      record('observer','unbind','ready');
       resolve(found);
     };
 
@@ -51,6 +55,9 @@ export function waitForRecruitmentDomReady(
       }
     });
 
+    const cancel=()=>finish(false,observer);
+    options?.signal?.addEventListener('abort',cancel,{once:true});
+    record('observer','bind','ready');
     observer.observe(observeRoot, {
       childList: true,
       subtree: true

@@ -1,3 +1,4 @@
+import {failed,record,watchErrors} from '../core/diagnostics';
 import type { JobDiscoveryAssessment } from '../types/discovery';
 import { scanBossDomTargets } from '../core/dom/boss-adapter';
 import { waitForRecruitmentDomReady } from '../core/dom/spa-observer';
@@ -54,6 +55,24 @@ export class JobShieldRuntime {
   private isScanning = false;
   private pendingRescan = false;
   private started = false;
+  private readonly lifetime = new AbortController();
+  private detachErrors?: () => void;
+  private channel?: typeof chrome.runtime.onMessage;
+  private hasIdentity = false;
+  private readonly onHide = (event: PageTransitionEvent) => {
+    if (!event.persisted) this.stop();
+  };
+  private live(): boolean {
+    if (this.lifetime.signal.aborted) return false;
+    try {
+      if (this.hasIdentity && !chrome.runtime.id) throw new Error('Extension context invalidated');
+      return true;
+    } catch (err) {
+      failed('runtime','identity',err);
+      this.stop();
+      return false;
+    }
+  }
   private lastHydrateError: Error | null = null;
   private latestAssessments: JobDiscoveryAssessment[] = [];
   private trackedCandidateElements: HTMLElement[] = [];
@@ -85,16 +104,33 @@ export class JobShieldRuntime {
   }
 
   public async start(): Promise<void> {
-    if (this.started) return;
+    if (this.started || this.lifetime.signal.aborted) {
+      record('content','duplicate','init');
+      return;
+    }
     this.started = true;
+    this.detachErrors = watchErrors(this.doc.defaultView ?? this.doc, 'content', () => this.stop());
+    this.doc.defaultView?.addEventListener('pagehide', this.onHide);
+    record('content','start','init');
+    try {
+      this.hasIdentity = typeof chrome !== 'undefined' && !!chrome.runtime?.id;
+      await this.initialize();
+    } catch (err) {
+      failed('content','init',err);
+      this.stop();
+    }
+  }
+
+  private async initialize() {
 
     try {
       await this.store.hydrate();
       this.lastHydrateError = null;
     } catch (err) {
       this.lastHydrateError = err instanceof Error ? err : new Error(String(err));
-      console.error('[JobShield] 本地配置读取失败：', this.lastHydrateError.message);
+      failed('storage','hydrate',err);
     }
+    if (!this.live()) return;
 
     if (this.mountToolbarFlag) {
       this.toolbar = new PageToolbar({
@@ -110,23 +146,25 @@ export class JobShieldRuntime {
 
     // 若动态 SPA 首屏尚未渲染完岗位容器，轻量等待首批节点就绪（不阻塞已就绪文档）
     await waitForRecruitmentDomReady(this.doc, {
+      signal: this.lifetime.signal,
       timeoutMs: this.observeMutationsFlag ? 600 : 0
     });
-    if (!this.started) return;
+    if (!this.live()) return;
 
     await this.scanAndApply();
+    if (!this.live()) return;
 
     // 监听用户修改设置、求职偏好、白名单或本地排序方式 -> 立即重新评估当前已加载岗位！
     this.unsubscribeStore = this.store.subscribe((changedKeys) => {
       if (this.isScanning && changedKeys.length === 1 && changedKeys[0] === 'hiddenRecords') {
         return;
       }
-      void this.scanAndApply();
+      void this.scanAndApply().catch(err=>failed('content','scan',err));
     });
 
     if (this.observeMutationsFlag && this.doc.body) {
       this.observer = new MutationObserver((mutations) => {
-        if (this.isScanning) return;
+        if (!this.live() || this.isScanning) return;
         const hasExternalChange = mutations.some((m) => {
           if (this.isInternalPluginNode(m.target)) return false;
           // 若仅是插件自身挂载/移除子节点（如内联标签），跳过无效重扫
@@ -153,6 +191,7 @@ export class JobShieldRuntime {
         this.scheduleDebouncedScan();
       });
 
+      record('observer','bind','watch');
       this.observer.observe(this.doc.body, {
         childList: true,
         subtree: true
@@ -178,6 +217,14 @@ export class JobShieldRuntime {
    * 停止页面运行时：清理所有定时器、MutationObserver、Store 订阅、路由监听与视觉注入状态
    */
   public stop(): void {
+    if (this.lifetime.signal.aborted) return;
+    this.started = false;
+    this.pendingRescan = false;
+    this.lifetime.abort();
+    this.detachErrors?.();
+    this.doc.defaultView?.removeEventListener('pagehide', this.onHide);
+    record('content','stop','dispose');
+    if (this.observer) record('observer','unbind','watch');
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
@@ -199,14 +246,15 @@ export class JobShieldRuntime {
     this.popstateListener = null;
     this.hashchangeListener = null;
 
-    if (
-      this.runtimeMessageListener &&
-      typeof chrome !== 'undefined' &&
-      chrome.runtime?.onMessage?.removeListener
-    ) {
-      chrome.runtime.onMessage.removeListener(this.runtimeMessageListener);
-    }
+    try {
+      if (this.runtimeMessageListener) {
+        this.channel?.removeListener(this.runtimeMessageListener);
+        record('runtime','unbind','onMessage');
+      }
+    } catch (err) { failed('runtime','dispose',err); }
     this.runtimeMessageListener = null;
+    this.channel = undefined;
+    this.latestAssessments = [];
 
     this.toolbar?.unmount();
     this.toolbar = null;
@@ -232,6 +280,7 @@ export class JobShieldRuntime {
     scannedCount: number;
     assessments: JobDiscoveryAssessment[];
   }> {
+    if (!this.live()) return {scannedCount:0,assessments:[]};
     if (this.isScanning) {
       this.pendingRescan = true;
       return {
@@ -303,6 +352,7 @@ export class JobShieldRuntime {
           (applied.appliedAction === 'BLOCK' || applied.appliedAction === 'COLLAPSE')
         ) {
           await this.restoreController.recordHiddenItem(evalInput.identity, evalRes);
+          if (!this.live()) return {scannedCount:0,assessments:[]};
         }
       }
 
@@ -326,7 +376,7 @@ export class JobShieldRuntime {
       this.isScanning = false;
       if (this.pendingRescan && this.started) {
         this.pendingRescan = false;
-        void this.scanAndApply();
+        void this.scanAndApply().catch(err=>failed('content','scan',err));
       }
     }
   }
@@ -340,13 +390,13 @@ export class JobShieldRuntime {
       onManualRestore: (identity) => {
         const key = identity.id ?? identity.sessionKey;
         if (key) {
-          void this.restoreController.restoreSingle(key);
+          void this.restoreController.restoreSingle(key).catch(err=>failed('content','scan',err));
         }
       },
       onWhitelistRecruiter: (identity) => {
         if (identity.recruiterId) {
           const label = identity.recruiterName || identity.companyName || identity.recruiterId;
-          void this.restoreController.whitelistRecruiterAndRestore(identity.recruiterId, label);
+          void this.restoreController.whitelistRecruiterAndRestore(identity.recruiterId, label).catch(err=>failed('content','scan',err));
         }
       },
       onIgnoreRule: (ruleId) => {
@@ -354,13 +404,15 @@ export class JobShieldRuntime {
         if (!curr.ignoredRuleIds.includes(ruleId)) {
           void this.store.updateFilterSettings({
             ignoredRuleIds: [...curr.ignoredRuleIds, ruleId]
-          });
+          }).catch(err=>failed('storage','write',err));
         }
       }
     });
   }
 
   private handleSpaRouteTransition(nextHref: string): void {
+    if (!this.live() || nextHref === this.lastObservedHref) return;
+    record('content','route','navigate');
     this.lastObservedHref = nextHref;
     // 路由切换时还原旧列表容器样式，随后防抖重扫新路由下渲染的岗位节点
     const disconnectedCards = this.trackedCandidateElements.filter((el) => !el.isConnected);
@@ -376,7 +428,7 @@ export class JobShieldRuntime {
     }
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
-      void this.scanAndApply();
+      void this.scanAndApply().catch(err=>failed('content','scan',err));
     }, 120);
   }
 
@@ -395,22 +447,23 @@ export class JobShieldRuntime {
   }
 
   private bindExtensionMessageChannel(): void {
-    if (
-      !this.runtimeMessageListener &&
-      typeof chrome !== 'undefined' &&
-      chrome.runtime?.onMessage
-    ) {
+    try {
+      if (this.runtimeMessageListener || typeof chrome==='undefined') return;
+      this.channel = chrome.runtime?.onMessage;
+      if (!this.channel) return;
       this.runtimeMessageListener = (msg, _sender, sendResponse) => {
+        if (!this.live()) return false;
         if (msg?.type === 'JOBSHIELD_QUERY_PAGE_ASSESSMENTS') {
-          sendResponse({
-            ok: true,
-            items: this.latestAssessments
-          });
-          return true;
+          try { sendResponse({ok:true, items:this.latestAssessments}); }
+          catch(err){failed('runtime','sendResponse',err)}
+          return false;
         }
         return false;
       };
-      chrome.runtime.onMessage.addListener(this.runtimeMessageListener);
+      this.channel.addListener(this.runtimeMessageListener);
+      record('runtime','bind','onMessage');
+    } catch(err) {
+      failed('runtime','onMessage',err);
     }
   }
 }
@@ -421,6 +474,12 @@ if (
   (window.location?.hostname?.endsWith('zhipin.com') ||
     document.documentElement?.hasAttribute('data-jobshield-testbench'))
 ) {
-  const runtime = new JobShieldRuntime();
-  void runtime.start();
+  const scope = globalThis as typeof globalThis & {__jobShieldRuntime?:JobShieldRuntime};
+  try {
+    if (scope.__jobShieldRuntime) record('content','duplicate','init');
+    else {
+      scope.__jobShieldRuntime = new JobShieldRuntime();
+      void scope.__jobShieldRuntime.start().catch(err=>failed('content','init',err));
+    }
+  } catch(err){failed('content','init',err)}
 }

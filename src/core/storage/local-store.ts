@@ -1,3 +1,4 @@
+import {failed} from '../diagnostics';
 import type {
   DiscoveryRuntimeState,
   FilterSettings,
@@ -117,10 +118,12 @@ function detectChromeStorageEvents(): StorageEventsAdapter | null {
 }
 
 function getChromeLastErrorMessage(): string | null {
-  if (typeof chrome !== 'undefined' && chrome.runtime?.lastError) {
-    return chrome.runtime.lastError.message || 'Unknown chrome.runtime.lastError';
+  try {
+    return typeof chrome === 'undefined' ? null : chrome.runtime?.lastError?.message ?? null;
+  } catch (err) {
+    failed('runtime','action',err);
+    return err instanceof Error ? err.message : 'Runtime unavailable';
   }
-  return null;
 }
 
 function isPromiseLike<T>(val: unknown): val is Promise<T> {
@@ -392,6 +395,7 @@ export class LocalStore {
     if (this.backendMode === 'chrome_storage' && this.storageArea) {
       const versionBeforeRead = { ...this.keyWriteVersions };
       const raw = await readStorageArea(this.storageArea, STORAGE_KEYS);
+      if (this.disposed) return this.getSnapshot();
       this.applyHydratedData(raw, versionBeforeRead);
     }
     this.hydrated = true;
@@ -436,6 +440,7 @@ export class LocalStore {
       this.pendingLocalWrites.filterSettings++;
       try {
         await this.persistToBackend({ filterSettings: next }, ['filterSettings']);
+        if(this.disposed)throw new Error('Store disposed');
         this.memoryCache.filterSettings = next;
       } finally {
         this.pendingLocalWrites.filterSettings--;
@@ -456,6 +461,7 @@ export class LocalStore {
       this.pendingLocalWrites.hiddenRecords++;
       try {
         await this.persistToBackend({ hiddenRecords: next }, ['hiddenRecords']);
+        if(this.disposed)throw new Error('Store disposed');
         this.memoryCache.hiddenRecords = next;
       } finally {
         this.pendingLocalWrites.hiddenRecords--;
@@ -475,6 +481,7 @@ export class LocalStore {
       this.pendingLocalWrites.whitelist++;
       try {
         await this.persistToBackend({ whitelist: next }, ['whitelist']);
+        if(this.disposed)throw new Error('Store disposed');
         this.memoryCache.whitelist = next;
       } finally {
         this.pendingLocalWrites.whitelist--;
@@ -520,6 +527,7 @@ export class LocalStore {
       this.pendingLocalWrites.userPreferences++;
       try {
         const verified = await this.persistAndVerifyUserPreferences(next);
+        if(this.disposed)throw new Error('Store disposed');
         this.memoryCache.userPreferences = verified;
       } finally {
         this.pendingLocalWrites.userPreferences--;
@@ -545,6 +553,7 @@ export class LocalStore {
       this.pendingLocalWrites.discoveryState++;
       try {
         await this.persistToBackend({ discoveryState: next }, ['discoveryState']);
+        if(this.disposed)throw new Error('Store disposed');
         this.memoryCache.discoveryState = next;
       } finally {
         this.pendingLocalWrites.discoveryState--;
@@ -574,18 +583,21 @@ export class LocalStore {
   public dispose(): void {
     this.disposed = true;
     this.listeners.clear();
-    if (this.boundStorageChangeHandler && this.storageEvents?.removeListener) {
-      this.storageEvents.removeListener(this.boundStorageChangeHandler);
-    }
+    try {
+      if(this.boundStorageChangeHandler)this.storageEvents?.removeListener?.(this.boundStorageChangeHandler);
+    } catch(err){failed('storage','dispose',err)}
     this.boundStorageChangeHandler = null;
   }
 
   private enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
-    const resultPromise = this.writeQueue.then(task, task);
+    const resultPromise = this.writeQueue.then(()=>{
+      if(this.disposed)throw new Error('Store disposed');
+      return task();
+    });
     // 保持队列链在单次写入报错后仍可继续处理后续请求，同时把错误原样抛给当前调用者
     this.writeQueue = resultPromise.then(
       () => undefined,
-      () => undefined
+      err => failed('storage','write',err)
     );
     return resultPromise;
   }
@@ -612,6 +624,7 @@ export class LocalStore {
       ['userPreferences']
     );
 
+    if(this.disposed)throw new Error('Store disposed');
     // 保存后重新读取，确认落盘数据与刚刚提交的偏好完全一致
     let readBackRaw: Record<string, unknown>;
     try {

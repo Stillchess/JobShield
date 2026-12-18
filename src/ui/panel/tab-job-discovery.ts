@@ -5,6 +5,7 @@ import type {
   UserPreferences,
   WorkArrangement
 } from '../../types/discovery';
+import { uiError } from '../../core/diagnostics';
 import { LocalStore } from '../../core/storage/local-store';
 import {
   formatSortModeLabel,
@@ -88,9 +89,7 @@ function renderSortButtonGroup(
     btn.setAttribute('data-testid', `sort-mode-${mode}`);
     btn.textContent = formatSortModeLabel(mode);
     btn.addEventListener('click', () => {
-      void store.updateDiscoveryState({ sortMode: mode }).catch(() => {
-        // 状态错误由面板提示层统一感知
-      });
+      void store.updateDiscoveryState({ sortMode: mode }).catch(uiError);
     });
     groupEl.appendChild(btn);
   }

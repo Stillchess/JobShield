@@ -1,63 +1,33 @@
+import {failed,installDiagnostics,LOG_KEY,record,watchErrors} from '../core/diagnostics';
 import type { HiddenRecord } from '../types/state';
 import { createDefaultFilterSettings } from '../features/filtering/filter-settings';
 import { createEmptyUserPreferences } from '../core/storage/local-store';
 
-function updateActionBadge(records: HiddenRecord[] | undefined, enabled: boolean): void {
-  if (typeof chrome === 'undefined' || !chrome.action) return;
-
-  if (!enabled) {
-    void chrome.action.setBadgeText({ text: 'OFF' });
-    void chrome.action.setBadgeBackgroundColor({ color: '#64748b' });
-    return;
+async function refreshBadge(init=false) {
+  const existing=await chrome.storage.local.get(['filterSettings','hiddenRecords','whitelist','userPreferences','discoveryState']);
+  if(init){
+    const patch: Record<string,unknown>={};
+    if(!existing.filterSettings)patch.filterSettings=createDefaultFilterSettings();
+    if(!existing.userPreferences)patch.userPreferences=createEmptyUserPreferences();
+    if(!existing.discoveryState)patch.discoveryState={sortMode:'platform_default'};
+    for(const key of ['hiddenRecords','whitelist'])if(!Array.isArray(existing[key]))patch[key]=[];
+    if(Object.keys(patch).length)await chrome.storage.local.set(patch);
   }
-
-  const activeCount = Array.isArray(records)
-    ? records.filter((r) => !r.manuallyRestored && !r.whitelisted).length
-    : 0;
-
-  void chrome.action.setBadgeText({ text: activeCount > 0 ? String(activeCount) : '' });
-  void chrome.action.setBadgeBackgroundColor({ color: '#dc2626' });
+  const enabled=existing.filterSettings?.enabled??true;
+  const count=Array.isArray(existing.hiddenRecords)?existing.hiddenRecords.filter((r:HiddenRecord)=>!r.manuallyRestored&&!r.whitelisted).length:0;
+  await Promise.all([
+    chrome.action.setBadgeText({text:enabled?(count?String(count):''):'OFF'}),
+    chrome.action.setBadgeBackgroundColor({color:enabled?'#dc2626':'#64748b'})
+  ]);
 }
-
-if (typeof chrome !== 'undefined' && chrome.runtime?.onInstalled) {
-  chrome.runtime.onInstalled.addListener(() => {
-    chrome.storage.local.get(
-      ['filterSettings', 'hiddenRecords', 'whitelist', 'userPreferences', 'discoveryState'],
-      (existing) => {
-        const initPatch: Record<string, unknown> = {};
-        if (!existing.filterSettings) {
-          initPatch.filterSettings = createDefaultFilterSettings();
-        }
-        if (!Array.isArray(existing.hiddenRecords)) {
-          initPatch.hiddenRecords = [];
-        }
-        if (!Array.isArray(existing.whitelist)) {
-          initPatch.whitelist = [];
-        }
-        if (!existing.userPreferences) {
-          initPatch.userPreferences = createEmptyUserPreferences();
-        }
-        if (!existing.discoveryState) {
-          initPatch.discoveryState = { sortMode: 'platform_default' };
-        }
-
-        if (Object.keys(initPatch).length > 0) {
-          chrome.storage.local.set(initPatch);
-        }
-
-        const settings = (existing.filterSettings ?? initPatch.filterSettings) as { enabled: boolean };
-        const records = (existing.hiddenRecords ?? []) as HiddenRecord[];
-        updateActionBadge(records, settings?.enabled ?? true);
-      }
-    );
+try {
+  installDiagnostics();
+  watchErrors(self,'worker',()=>{});
+  record('worker','start','init');
+  const refresh=(init=false)=>void refreshBadge(init).catch(e=>failed('worker','action',e));
+  chrome.runtime.onInstalled.addListener(()=>{record('worker','installed','init');refresh(true)});
+  chrome.runtime.onStartup.addListener(()=>{record('worker','startup','init');refresh()});
+  chrome.storage.onChanged.addListener((changes,area)=>{
+    if(area==='local'&&Object.keys(changes).some(k=>k!==LOG_KEY))refresh();
   });
-
-  chrome.storage.onChanged.addListener((_changes, areaName) => {
-    if (areaName !== 'local') return;
-    chrome.storage.local.get(['filterSettings', 'hiddenRecords'], (data) => {
-      const enabled = (data.filterSettings as { enabled?: boolean } | undefined)?.enabled ?? true;
-      const records = (data.hiddenRecords as HiddenRecord[] | undefined) ?? [];
-      updateActionBadge(records, enabled);
-    });
-  });
-}
+} catch(err){failed('worker','init',err)}

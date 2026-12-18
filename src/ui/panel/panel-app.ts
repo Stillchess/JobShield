@@ -1,3 +1,5 @@
+import { getBuildInfo } from '../../core/build-info';
+import {diagnosticRows,report,failed,record,watchErrors,uiError} from '../../core/diagnostics';
 import type { JobDiscoveryAssessment } from '../../types/discovery';
 import { LocalStore } from '../../core/storage/local-store';
 import { HideController } from '../../features/filtering/hide-controller';
@@ -38,6 +40,7 @@ export function mountControlPanel(
   const doc = rootContainer.ownerDocument ?? document;
   let activeTab: PanelTabId = deps.initialTab ?? 'filter-settings';
   let unmounted = false;
+  let revision = 0;
 
   rootContainer.innerHTML = '';
 
@@ -48,11 +51,12 @@ export function mountControlPanel(
   const shell = doc.createElement('div');
   shell.className = 'js-panel-shell';
 
+  const buildInfo = getBuildInfo();
   const header = doc.createElement('header');
   header.className = 'js-panel-header';
   header.innerHTML = `
     <div>
-      <div class="js-brand">🛡️ JobShield 求职安全卫士</div>
+      <div class="js-brand">🛡️ JobShield 求职安全卫士 <span style="font-size:11px;font-weight:500;opacity:0.86;" data-testid="header-version-badge">v${buildInfo.productVersion}</span></div>
       <div class="js-brand-sub">一次配置偏好 · 后台自动防诈与高亮优质岗位 · 纯本地处理</div>
     </div>
   `;
@@ -100,7 +104,7 @@ export function mountControlPanel(
       btn.setAttribute('data-testid', `nav-tab-${def.id}`);
       btn.textContent = def.label;
       btn.addEventListener('click', () => {
-        void switchTab(def.id);
+        void switchTab(def.id).catch(uiError);
       });
       tabsBar.appendChild(btn);
     }
@@ -108,6 +112,7 @@ export function mountControlPanel(
 
   const renderActiveBody = async () => {
     if (unmounted) return;
+    const version=++revision;
     renderTabsHeader();
     if (activeTab === 'filter-settings') {
       renderFilterSettingsTab(tabContent, deps.store);
@@ -122,7 +127,7 @@ export function mountControlPanel(
       const res = deps.getAssessments
         ? await deps.getAssessments()
         : { connected: false, items: [] };
-      if (unmounted || activeTab !== 'job-discovery') return;
+      if (unmounted || revision!==version || activeTab !== 'job-discovery') return;
       renderJobDiscoveryTab(tabContent, deps.store, res.items, {
         isBossPageConnected: res.connected
       });
@@ -144,7 +149,7 @@ export function mountControlPanel(
 
   const unsubscribeStore = deps.store.subscribe(() => {
     if (!unmounted) {
-      void renderActiveBody();
+      void renderActiveBody().catch(uiError);
     }
   });
 
@@ -155,7 +160,7 @@ export function mountControlPanel(
     rootContainer.innerHTML = '';
   };
 
-  void renderActiveBody();
+  void renderActiveBody().catch(uiError);
 
   return {
     switchTab,
@@ -168,80 +173,72 @@ async function queryActiveTabAssessments(): Promise<{
   connected: boolean;
   items: JobDiscoveryAssessment[];
 }> {
-  if (typeof chrome === 'undefined' || !chrome.tabs?.query) {
-    return { connected: false, items: [] };
-  }
-
-  return new Promise((resolve) => {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      const activeTab = tabs?.[0];
-      if (!activeTab?.id || !activeTab.url?.includes('zhipin.com')) {
-        resolve({ connected: false, items: [] });
-        return;
-      }
-
-      chrome.tabs.sendMessage(
-        activeTab.id,
-        { type: 'JOBSHIELD_QUERY_PAGE_ASSESSMENTS' },
-        (response) => {
-          if (chrome.runtime?.lastError || !response?.ok) {
-            resolve({ connected: false, items: [] });
-            return;
-          }
-          resolve({
-            connected: true,
-            items: Array.isArray(response.items) ? response.items : []
-          });
-        }
-      );
-    });
-  });
+  const offline={connected:false,items:[]};
+  let phase:'query'|'sendMessage'='query';
+  try {
+    const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
+    if(!tab?.id||!tab.url||!/(^|\.)zhipin\.com$/.test(new URL(tab.url).hostname))return offline;
+    phase='sendMessage';
+    const res=await chrome.tabs.sendMessage(tab.id,{type:'JOBSHIELD_QUERY_PAGE_ASSESSMENTS'});
+    return res?.ok?{connected:true,items:Array.isArray(res.items)?res.items:[]}:offline;
+  }catch(err){failed('runtime',phase,err);return offline}
 }
 
-// 浏览器扩展 Popup 独立窗口自动初始化入口
-if (typeof document !== 'undefined') {
-  const popupRoot = document.getElementById('jobshield-panel-app');
-  if (popupRoot) {
-    const store = new LocalStore();
-    const whitelistManager = new WhitelistManager(store);
-    const hideController = new HideController();
-    const restoreController = new RestoreController(store, hideController, whitelistManager);
+function diagnosticsView(doc:Document){
+  const info=getBuildInfo();
+  const box=doc.createElement('details');
+  box.style.cssText='padding:10px;background:white;font:13px system-ui';
+  box.innerHTML=`<summary>本地诊断 · v${info.productVersion} (${info.gitCommit}) · 最近 160 条</summary><p>只记录事件类型和阶段。导出不含页面正文。</p><button>刷新记录</button> <button>导出 JSON</button> <button>清空记录</button><pre style="white-space:pre-wrap;max-height:200px;overflow:auto"></pre>`;
+  const output=box.querySelector('pre')!;
+  let generation=0;
+  const load=async(index:number)=>{
+    const token=++generation;
+    try {
+      const data=report(await diagnosticRows(index===2));
+      if(token!==generation||!box.isConnected)return;
+      output.textContent=data.records.slice().reverse().map(r=>
+        [new Date(r.time).toLocaleString(),`v${r.productVersion}`,r.route,r.module,r.eventType,r.callStage,r.lifecycleState,r.errorSummary].filter(Boolean).join(' ')
+      ).join('\n')||'暂无记录';
+      if(index===1){
+        const a=doc.createElement('a');
+        a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+        a.download='JobShield-diagnostics.json';
+        a.click();
+        setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+      }
+    }catch(err){output.textContent='诊断存储不可用，请重新打开扩展。';uiError(err)}
+  };
+  box.ontoggle=()=>{if(box.open)void load(0)};
+  box.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>void load(i));
+  return box;
+}
 
-    void store
-      .hydrate()
-      .then(() => {
-        const handle = mountControlPanel(popupRoot, {
-          store,
-          restoreController,
-          whitelistManager,
-          getAssessments: queryActiveTabAssessments
-        });
-        window.addEventListener(
-          'pagehide',
-          () => {
-            handle.unmount();
-            store.dispose();
-          },
-          { once: true }
-        );
-      })
-      .catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        const handle = mountControlPanel(popupRoot, {
-          store,
-          restoreController,
-          whitelistManager,
-          getAssessments: queryActiveTabAssessments,
-          hydrateErrorMessage: msg
-        });
-        window.addEventListener(
-          'pagehide',
-          () => {
-            handle.unmount();
-            store.dispose();
-          },
-          { once: true }
-        );
-      });
+async function popup(root:HTMLElement){
+  let closed=false;
+  let handle:ControlPanelHandle|undefined;
+  let store:LocalStore|undefined;
+  function close(){
+    if(closed)return;
+    closed=true;
+    detach();
+    handle?.unmount();
+    store?.dispose();
+    record('panel','stop','pagehide');
   }
+  const detach=watchErrors(window,'panel',close);
+  window.addEventListener('pagehide',close,{once:true});
+  record('panel','start','init');
+  root.before(diagnosticsView(document));
+  store=new LocalStore();
+  let message:string|undefined;
+  try{await store.hydrate()}catch(err){failed('storage','hydrate',err);message='读取失败，请查看本地诊断'}
+  if(closed)return;
+  const whitelistManager=new WhitelistManager(store);
+  handle=mountControlPanel(root,{store,whitelistManager,
+    restoreController:new RestoreController(store,new HideController(),whitelistManager),
+    getAssessments:queryActiveTabAssessments,hydrateErrorMessage:message});
+}
+if(typeof document!=='undefined'&&location.protocol==='chrome-extension:'){
+  const root=document.getElementById('jobshield-panel-app');
+  if(root)void popup(root).catch(uiError);
 }

@@ -1,3 +1,4 @@
+import {uiError} from '../../core/diagnostics';
 import { formatContentTypeLabel } from '../../core/dom/identity-extractor';
 import { LocalStore } from '../../core/storage/local-store';
 import { RestoreController } from '../../features/filtering/restore-controller';
@@ -122,7 +123,7 @@ export function renderHiddenRecordsTab(
       restoreOneBtn.setAttribute('data-testid', `restore-one-${rec.contentId}`);
       restoreOneBtn.textContent = '恢复显示';
       restoreOneBtn.addEventListener('click', () => {
-        void restoreController.restoreSingle(rec.contentId);
+        void restoreController.restoreSingle(rec.contentId).catch(uiError);
       });
       rowActions.appendChild(restoreOneBtn);
 
@@ -134,7 +135,7 @@ export function renderHiddenRecordsTab(
         wlBtn.textContent = '招聘者白名单';
         wlBtn.addEventListener('click', () => {
           const label = rec.recruiterName || rec.companyName || rec.recruiterId!;
-          void restoreController.whitelistRecruiterAndRestore(rec.recruiterId!, label);
+          void restoreController.whitelistRecruiterAndRestore(rec.recruiterId!, label).catch(uiError);
         });
         rowActions.appendChild(wlBtn);
       }
@@ -156,7 +157,7 @@ export function renderHiddenRecordsTab(
 
     batchRestoreBtn.addEventListener('click', () => {
       if (selectedIds.size > 0) {
-        void restoreController.restoreBatch(Array.from(selectedIds));
+        void restoreController.restoreBatch(Array.from(selectedIds)).catch(uiError);
       }
     });
   }
@@ -200,7 +201,7 @@ export function renderHiddenRecordsTab(
       removeBtn.setAttribute('data-testid', `remove-whitelist-${entry.targetId}`);
       removeBtn.textContent = '移除白名单';
       removeBtn.addEventListener('click', () => {
-        void whitelistManager.remove(entry.targetId);
+        void whitelistManager.remove(entry.targetId).catch(uiError);
       });
 
       row.appendChild(info);
