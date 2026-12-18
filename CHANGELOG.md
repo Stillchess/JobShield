@@ -1,4 +1,4 @@
-# JobShield 更新记录
+﻿# JobShield 更新记录
 
 ## [1.0.1] - 2026-12-18
 
@@ -33,4 +33,4 @@
   2. 代码审计已识别但按本轮“诊断先行、不盲目大改”原则留待第二轮最小范围修复的潜在风险点：`local-store.ts` 构造阶段 `detectChromeStorageArea()` / `detectChromeStorageEvents()` / `storageEvents.addListener` 对 `chrome.storage.*` 原生 getter 缺少 `try/catch`；`content/index.ts` 在 BFCache（`pagehide` 的 `event.persisted === true` 恢复后）未绑定 `pageshow` 存活校验。
 
 ### Git Commit
-待提交归档后回填
+c536eb1 (代码提交基线)
