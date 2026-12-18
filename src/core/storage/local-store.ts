@@ -100,19 +100,27 @@ const STORAGE_KEYS: StoreKey[] = [
 ];
 
 function detectChromeStorageArea(): StorageAreaAdapter | null {
-  if (
-    typeof chrome !== 'undefined' &&
-    Boolean(chrome.storage) &&
-    Boolean(chrome.storage.local)
-  ) {
-    return chrome.storage.local as unknown as StorageAreaAdapter;
+  try {
+    if (
+      typeof chrome !== 'undefined' &&
+      Boolean(chrome.storage) &&
+      Boolean(chrome.storage.local)
+    ) {
+      return chrome.storage.local as unknown as StorageAreaAdapter;
+    }
+  } catch (err) {
+    failed('storage', 'init', err);
   }
   return null;
 }
 
 function detectChromeStorageEvents(): StorageEventsAdapter | null {
-  if (typeof chrome !== 'undefined' && Boolean(chrome.storage?.onChanged)) {
-    return chrome.storage.onChanged as unknown as StorageEventsAdapter;
+  try {
+    if (typeof chrome !== 'undefined' && Boolean(chrome.storage?.onChanged)) {
+      return chrome.storage.onChanged as unknown as StorageEventsAdapter;
+    }
+  } catch (err) {
+    failed('storage', 'init', err);
   }
   return null;
 }
@@ -756,6 +764,11 @@ export class LocalStore {
       }
     };
 
-    this.storageEvents.addListener(this.boundStorageChangeHandler);
+    try {
+      this.storageEvents.addListener(this.boundStorageChangeHandler);
+    } catch (err) {
+      this.boundStorageChangeHandler = null;
+      failed('storage', 'init', err);
+    }
   }
 }

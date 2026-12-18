@@ -69,12 +69,16 @@ export interface Entry {
   buildTimestamp: string;
 }
 
+const scriptContexts = ['worker', 'popup', 'content'] as const;
+export type ScriptContext = (typeof scriptContexts)[number];
+
 export interface DiagnosticReportRecord {
   time: number;
   productVersion: string;
   manifestVersion: string;
   buildTimestamp: string;
   gitCommit: string;
+  scriptContext: ScriptContext;
   module: Module;
   eventType: EventName;
   callStage: Phase;
@@ -89,6 +93,8 @@ export interface DiagnosticReport {
   version: 2;
   productVersion: string;
   manifestVersion: string;
+  extensionVersion: string;
+  scriptVersion: string;
   buildTimestamp: string;
   gitCommit: string;
   exportedAt: string;
@@ -179,12 +185,22 @@ export function bounded(input: unknown): Entry[] {
     : [];
 }
 
+function deriveScriptContext(route: Route): ScriptContext {
+  if (route === 'worker') return 'worker';
+  if (route === 'popup') return 'popup';
+  return 'content';
+}
+
 export function report(input: unknown): DiagnosticReport {
   const buildInfo = getBuildInfo();
+  const safeProdVer = sanitizeBuildToken(buildInfo.productVersion, VERSION_TOKEN_RE);
+  const safeManifestVer = sanitizeBuildToken(buildInfo.manifestVersion, VERSION_TOKEN_RE);
   return {
     version: 2,
-    productVersion: sanitizeBuildToken(buildInfo.productVersion, VERSION_TOKEN_RE),
-    manifestVersion: sanitizeBuildToken(buildInfo.manifestVersion, VERSION_TOKEN_RE),
+    productVersion: safeProdVer,
+    manifestVersion: safeManifestVer,
+    extensionVersion: safeManifestVer,
+    scriptVersion: safeProdVer,
     buildTimestamp: sanitizeBuildToken(buildInfo.buildTimestamp, TIMESTAMP_TOKEN_RE),
     gitCommit: sanitizeBuildToken(buildInfo.gitCommit, COMMIT_TOKEN_RE),
     exportedAt: new Date().toISOString(),
@@ -194,6 +210,7 @@ export function report(input: unknown): DiagnosticReport {
       manifestVersion: r.manifestVersion,
       buildTimestamp: r.buildTimestamp,
       gitCommit: r.gitCommit,
+      scriptContext: deriveScriptContext(r.route),
       module: r.module,
       eventType: r.event,
       callStage: r.phase,

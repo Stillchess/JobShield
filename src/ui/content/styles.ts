@@ -37,6 +37,13 @@ export const HOST_PAGE_CSS = `
   border-radius: 8px;
 }
 
+[data-jobshield-active-target="true"]:not([data-jobshield-visual="blocked"]) {
+  outline: 2px solid #0284c7 !important;
+  outline-offset: 2px !important;
+  border-radius: 8px;
+  transition: outline-color 0.2s ease;
+}
+
 .jobshield-flex-sortable-list {
   display: flex !important;
   flex-direction: column !important;

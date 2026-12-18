@@ -225,7 +225,7 @@ export function scanBossDomTargets(
       '.job-area-wrapper .job-area',
       '[data-field="city"]'
     ]);
-    const descText = pickText(cardEl, ['.job-card-footer .info-desc', '.job-desc', '[data-field="desc"]']);
+    const descText = pickText(cardEl, ['.job-card-footer .info-desc', '.info-desc', '.job-desc', '[data-field="desc"]']);
     const tags = pickAllTexts(cardEl, '.tag-list li, .job-card-footer .tag-list li, [data-field="tag"]');
 
     const experienceText = tags.find((t) => /经验|年|应届|在校/.test(t)) ?? null;

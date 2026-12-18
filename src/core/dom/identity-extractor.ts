@@ -1,6 +1,7 @@
 import type { ContentIdentity, ContentType } from '../../types/risk';
 
 const JOB_DETAIL_HREF_RE = /\/job_detail\/([a-zA-Z0-9~._-]+)\.html/;
+const JOB_GEEK_QUERY_ID_RE = /[?&](?:encryptJobId|jobId|id)=([a-zA-Z0-9~._-]{6,})/;
 const BOSS_ID_HREF_RE = /\/boss\/([a-zA-Z0-9~._-]+)\.html/;
 const COMPANY_ID_HREF_RE = /\/(?:gongsi|gongsir)\/([a-zA-Z0-9~._-]+)\.html/;
 
@@ -23,9 +24,56 @@ function makeEphemeralSessionKey(prefix: string, seedText: string): string {
   return `ephemeral:${prefix}:${(hash >>> 0).toString(16)}`;
 }
 
+function extractNativeTextExcludingPluginNodes(rootEl: HTMLElement): string {
+  const clone = rootEl.cloneNode(true) as HTMLElement;
+  clone
+    .querySelectorAll('[data-jobshield-host], [data-jobshield-discovery-host]')
+    .forEach((n) => n.remove());
+  return (clone.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * 从岗位卡片中提取真实、可访问的 BOSS 原生职位详情链接：
+ * - 仅提取页面真实存在的 <a href>（如 /job_detail/xxx.html），绝不根据内部属性凭空伪造不存在的链接
+ * - 严格校验协议（仅允许 https: 或本地测试靶场 http:），拒绝 javascript:/data: 伪协议
+ */
+export function extractJobCardDetailUrl(
+  cardEl: HTMLElement,
+  baseHref?: string
+): string | null {
+  const anchor =
+    cardEl.querySelector<HTMLAnchorElement>('a.job-name[href*="/job_detail/"]') ??
+    cardEl.querySelector<HTMLAnchorElement>('.job-title a[href*="/job_detail/"]') ??
+    cardEl.querySelector<HTMLAnchorElement>('a[href*="/job_detail/"]') ??
+    cardEl.querySelector<HTMLAnchorElement>('a.job-name[href*="/web/geek/job"]');
+
+  const rawHref = anchor?.getAttribute('href')?.trim();
+  if (!rawHref || /^(?:javascript|data|vbscript):/i.test(rawHref)) {
+    return null;
+  }
+
+  const fallbackOrigin =
+    baseHref ||
+    cardEl.ownerDocument?.defaultView?.location?.href ||
+    'https://www.zhipin.com';
+
+  try {
+    const resolved = new URL(rawHref, fallbackOrigin);
+    if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') {
+      return null;
+    }
+    return resolved.href;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 从职位卡片节点提取唯一身份标识
- * 严格规范：如果无法提取可靠的平台职位 ID，绝不使用列表顺序索引充当稳定 ID
+ * 严格规范：
+ * 1. 优先提取平台稳定职位 ID（data-encrypt-jobid / data-jobid / 真实职位链接中的加密 ID）
+ * 2. 若页面未暴露平台 ID，采用多维归一化结构字段组合键（标题+企业+地区+薪资+经验+招聘者），
+ *    处理同名职位、同公司不同地区/薪资职位及 DOM 节点重建，且绝不受插件自身注入节点影响
  */
 export function extractJobCardIdentity(
   cardEl: HTMLElement,
@@ -33,22 +81,30 @@ export function extractJobCardIdentity(
     title?: string | null;
     companyName?: string | null;
     recruiterName?: string | null;
+    locationText?: string | null;
+    salaryText?: string | null;
+    experienceText?: string | null;
   }
 ): ContentIdentity {
   const directAttr =
     cleanAttr(cardEl.getAttribute('data-encrypt-jobid')) ??
     cleanAttr(cardEl.getAttribute('data-jobid')) ??
+    cleanAttr(cardEl.getAttribute('data-security-id')) ??
     cleanAttr(cardEl.querySelector('[data-encrypt-jobid]')?.getAttribute('data-encrypt-jobid')) ??
     cleanAttr(cardEl.querySelector('[data-jobid]')?.getAttribute('data-jobid'));
 
   let jobId: string | null = directAttr ? `job:${directAttr}` : null;
 
   if (!jobId) {
-    const linkEl = cardEl.querySelector<HTMLAnchorElement>('a[href*="/job_detail/"]');
+    const linkEl =
+      cardEl.querySelector<HTMLAnchorElement>('a[href*="/job_detail/"]') ??
+      cardEl.querySelector<HTMLAnchorElement>('a[href*="/web/geek/job"]');
     const href = linkEl?.getAttribute('href') ?? '';
-    const match = JOB_DETAIL_HREF_RE.exec(href);
-    if (match && cleanAttr(match[1])) {
-      jobId = `job:${match[1].trim()}`;
+    const detailMatch = JOB_DETAIL_HREF_RE.exec(href);
+    const queryMatch = !detailMatch ? JOB_GEEK_QUERY_ID_RE.exec(href) : null;
+    const rawMatched = detailMatch?.[1] ?? queryMatch?.[1] ?? null;
+    if (rawMatched && cleanAttr(rawMatched)) {
+      jobId = `job:${rawMatched.trim()}`;
     }
   }
 
@@ -67,7 +123,19 @@ export function extractJobCardIdentity(
     };
   }
 
-  const seed = `${meta?.title ?? ''}|${meta?.companyName ?? ''}|${(cardEl.textContent ?? '').slice(0, 120)}`;
+  const structuredParts = [
+    meta?.title?.trim() ?? '',
+    meta?.companyName?.trim() ?? '',
+    recruiterId ?? meta?.recruiterName?.trim() ?? '',
+    meta?.locationText?.trim() ?? '',
+    meta?.salaryText?.trim() ?? '',
+    meta?.experienceText?.trim() ?? ''
+  ];
+  const hasStructuredIdentity = structuredParts.some((p) => p.length > 0);
+  const seed = hasStructuredIdentity
+    ? structuredParts.join('|')
+    : extractNativeTextExcludingPluginNodes(cardEl).slice(0, 160);
+
   return {
     id: null,
     sessionKey: makeEphemeralSessionKey('job_card', seed),

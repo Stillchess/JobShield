@@ -88,6 +88,10 @@ export interface JobCandidate {
   description: string | null;
   recruiterName: string | null;
   recruiterTitle: string | null;
+  /** 从当前卡片正常可见链接提取的真实 BOSS 职位详情 URL（无真实链接时为 null，绝不伪造） */
+  detailUrl?: string | null;
+  /** 仅基于原生招聘字段生成的内容摘要，用于增量扫描跳过未变化节点 */
+  contentDigest?: string;
   originalOrder: number;
   missingFields: string[];
 }
@@ -133,4 +137,99 @@ export interface JobDiscoveryAssessment {
   recommendationReasons: string[];
   riskWarnings: string[];
   qualityAssessment: JobQualityAssessment;
+}
+
+export type DiscoveryLifecycleStatus =
+  | 'idle'
+  | 'waiting-dom'
+  | 'scanning'
+  | 'ready'
+  | 'partial'
+  | 'empty'
+  | 'unsupported'
+  | 'error';
+
+export type DiscoveredJobStatus =
+  | 'new'
+  | 'analyzed'
+  | 'saved'
+  | 'viewed'
+  | 'contacted'
+  | 'unavailable';
+
+export type DiscoveryCategoryFilter =
+  | 'all'
+  | 'high_match'
+  | 'mid_low_match'
+  | 'risk'
+  | 'incomplete'
+  | 'new_only';
+
+/**
+ * 发现中心单条真实岗位记录（可跨消息通道安全序列化；原生 DOM 引用由页面运行时独立维护）
+ */
+export interface DiscoveredJobRecord {
+  id: string;
+  source: 'boss';
+  title: string;
+  salary: string;
+  company: string;
+  location: string;
+  matchScore: number | null;
+  qualityScore: number;
+  riskScore: number;
+  reasons: string[];
+  mismatchReasons: string[];
+  warnings: string[];
+  detailUrl: string | null;
+  pageRoute: string;
+  discoveredAt: number;
+  lastSeenAt: number;
+  status: DiscoveredJobStatus;
+  /** 当前页面 DOM 中是否仍存在对应的存活原生岗位卡片 */
+  hasLiveElement: boolean;
+  /** 是否在当前可见列表中展示 */
+  isVisible: boolean;
+  assessment: JobDiscoveryAssessment;
+}
+
+export interface DiscoveryPageSnapshot {
+  lifecycle: DiscoveryLifecycleStatus;
+  route: string;
+  pageSupported: boolean;
+  unsupportedReason: string | null;
+  errorMessage: string | null;
+  totalCount: number;
+  highMatchCount: number;
+  riskCount: number;
+  newCount: number;
+  incompleteCount: number;
+  lastUpdatedAt: number | null;
+  jobs: DiscoveredJobRecord[];
+}
+
+export interface BossNativeSearchCriteria {
+  /** BOSS 原生搜索框关键词（来自目标岗位，绝不混入排除词或杂乱办公方式） */
+  queryKeyword: string | null;
+  /** 当前选定的单个目标城市 */
+  activeCity: string | null;
+  /** 用户配置的全部候选期望城市，支持一键切换下一目标城市 */
+  allCities: string[];
+  activeCityIndex: number;
+  /** 用户配置的全部目标岗位，支持多岗位切换 */
+  allTargetRoles: string[];
+  activeRoleIndex: number;
+  /** BOSS 原生可映射薪资描述与区间 */
+  salaryLabel: string | null;
+  expectedSalaryMin: number | null;
+  expectedSalaryMax: number | null;
+  /** BOSS 原生可筛工作性质与经验要求 */
+  employmentLabel: string | null;
+  experienceLabel: string | null;
+  /** 仅本地二次评分维度（明确告知用户不会强塞进 BOSS 搜索框） */
+  localOnlyScoringTerms: string[];
+  /** 仅本地排除与风险提示维度 */
+  localOnlyExclusionTerms: string[];
+  /** 是否至少包含一项可应用到 BOSS 原生搜索的条件 */
+  canApplyToBossSearch: boolean;
 }

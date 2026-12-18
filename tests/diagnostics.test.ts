@@ -58,14 +58,17 @@ it('bounds and filters JSON report',()=>{
  const parsed=JSON.parse(json);
  expect(parsed.records).toHaveLength(LIMIT);
  expect(json.length).toBeLessThan(65536);expect(json).not.toContain('private');
- expect(parsed.productVersion).toBe('1.0.1');
- expect(parsed.manifestVersion).toBe('1.0.1');
+ expect(parsed.productVersion).toBe('1.0.2');
+ expect(parsed.manifestVersion).toBe('1.0.2');
+ expect(parsed.extensionVersion).toBe('1.0.2');
+ expect(parsed.scriptVersion).toBe('1.0.2');
  const sample=parsed.records.at(-1);
  expect(sample).toEqual(expect.objectContaining({
-   productVersion:'1.0.1',
-   manifestVersion:'1.0.1',
+   productVersion:'1.0.2',
+   manifestVersion:'1.0.2',
    buildTimestamp:'unknown',
    gitCommit:'unknown',
+   scriptContext:'content',
    module:'worker',
    eventType:'start',
    callStage:'init',
@@ -95,8 +98,8 @@ it('renders explicit version and build verification fields in settings UI withou
  renderFilterSettingsTab(container,store);
  const card=container.querySelector('[data-testid="version-info-card"]');
  expect(card).not.toBeNull();
- expect(card?.textContent).toContain('JobShield 版本：1.0.1');
- expect(card?.textContent).toContain('Manifest 版本：1.0.1');
+ expect(card?.textContent).toContain('JobShield 版本：1.0.2');
+ expect(card?.textContent).toContain('Manifest 版本：1.0.2');
  expect(card?.textContent).toContain('Build ID：unknown');
  expect(card?.textContent).toContain('Build Time：unknown');
 });

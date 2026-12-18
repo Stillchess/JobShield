@@ -263,6 +263,146 @@ export const PANEL_SHARED_CSS = `
   display: flex;
   flex-direction: column;
   gap: 4px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.js-discovery-card:hover {
+  border-color: #38bdf8;
+  box-shadow: 0 2px 8px rgba(2, 132, 199, 0.1);
+}
+
+.js-discovery-card.is-high-match-safe {
+  border-left: 3px solid #10b981;
+}
+
+.js-discovery-card.has-risk-signal {
+  border-left: 3px solid #f59e0b;
+}
+
+.js-discovery-card.is-unavailable {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.js-cat-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.js-cat-pill {
+  appearance: none;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.js-cat-pill.active {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #ffffff;
+}
+
+.js-status-banner {
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  color: #0369a1;
+  border-radius: 6px;
+  padding: 6px 9px;
+  font-size: 11.5px;
+  margin-top: 6px;
+}
+
+.js-status-banner.is-error {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.js-job-state-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #f1f5f9;
+  color: #475569;
+  margin-left: 5px;
+}
+
+.js-job-state-tag.is-new {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.js-job-state-tag.is-contacted {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.js-job-state-tag.is-viewed {
+  background: #f3e8ff;
+  color: #6b21a8;
+}
+
+.js-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 3px;
+  padding-top: 4px;
+  border-top: 1px dashed #f1f5f9;
+}
+
+.js-mini-btn {
+  appearance: none;
+  border: 1px solid #bae6fd;
+  background: #f0f9ff;
+  color: #0369a1;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.js-mini-btn:hover {
+  background: #e0f2fe;
+}
+
+.js-mini-btn.secondary {
+  border-color: #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+}
+
+.js-badge.match.caution {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.js-badge.match.neutral {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.js-search-plan-box {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 7px;
+  padding: 9px 10px;
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 
 .js-salary-tag {

@@ -1,9 +1,12 @@
+import pkgJson from '../../package.json';
+
 declare const __JOBSHIELD_PRODUCT_VERSION__: string | undefined;
 declare const __JOBSHIELD_MANIFEST_VERSION__: string | undefined;
 declare const __JOBSHIELD_GIT_COMMIT__: string | undefined;
 declare const __JOBSHIELD_BUILD_TIMESTAMP__: string | undefined;
 
-export const FALLBACK_VERSION = '1.0.1';
+/** 单一版本回退源直接取自 package.json（构建时由 scripts/build.mjs 强制核对 manifest.json 一致性后注入） */
+export const FALLBACK_VERSION: string = pkgJson.version;
 
 export interface BuildInfo {
   productVersion: string;

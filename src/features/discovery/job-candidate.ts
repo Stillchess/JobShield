@@ -11,7 +11,10 @@ import {
   inspectBossSalaryElement,
   queryUniqueJobCardElements
 } from '../../core/dom/boss-adapter';
-import { extractJobCardIdentity } from '../../core/dom/identity-extractor';
+import {
+  extractJobCardDetailUrl,
+  extractJobCardIdentity
+} from '../../core/dom/identity-extractor';
 
 const EXP_TAG_RE = /^(?:经验不限|在校\/应届|应届生|在校生|\d+\s*[-~]\s*\d+\s*年|\d+\s*年以上|\d+\s*年以内|1年以内)$/;
 const EDU_TAG_RE = /^(?:学历不限|博士|硕士|本科|大专|中专\/中技|高中|初中及以下)$/;
@@ -153,6 +156,60 @@ export function detectExplicitWorkAttributes(
   return { employmentType, workArrangement };
 }
 
+/**
+ * 计算岗位卡片仅基于平台原生 DOM 字段的轻量摘要指纹（完全忽略 JobShield 自身挂载的 Shadow DOM 宿主节点），
+ * 用于 MutationObserver 增量扫描时快速跳过内容未发生任何实质变化的岗位卡片。
+ */
+export function computeNativeJobCardDigest(cardEl: HTMLElement): string {
+  const encryptId =
+    cardEl.getAttribute('data-encrypt-jobid') ??
+    cardEl.getAttribute('data-jobid') ??
+    cardEl.querySelector('[data-encrypt-jobid]')?.getAttribute('data-encrypt-jobid') ??
+    '';
+  const anchor = cardEl.querySelector<HTMLAnchorElement>(
+    'a.job-name, .job-title a, a[href*="/job_detail/"]'
+  );
+  const href = anchor?.getAttribute('href') ?? '';
+  const title = queryFirstText(cardEl, [
+    '.job-name',
+    '.job-title .job-name',
+    '.job-title a',
+    '[data-field="title"]'
+  ]) ?? '';
+  const salary = queryFirstText(cardEl, [
+    '.job-salary',
+    '.salary',
+    '.job-info .job-salary',
+    '.job-info .salary',
+    '[data-field="salary"]'
+  ]) ?? '';
+  const city = queryFirstText(cardEl, [
+    '.company-location',
+    '.job-area',
+    '.job-area-wrapper .job-area',
+    '[data-field="city"]'
+  ]) ?? '';
+  const company = queryFirstText(cardEl, [
+    '.company-name a',
+    '.company-name',
+    '.boss-name',
+    '[data-field="company"]'
+  ]) ?? '';
+  const desc = queryFirstText(cardEl, [
+    '.job-card-footer .info-desc',
+    '.info-desc',
+    '.job-desc',
+    '[data-field="desc"]'
+  ]) ?? '';
+  const tags: string[] = [];
+  cardEl.querySelectorAll('.tag-list li, .company-tag-list li, [data-field="tag"]').forEach((n) => {
+    const t = n.textContent?.trim();
+    if (t) tags.push(t);
+  });
+  const workAttrs = `${cardEl.getAttribute('data-employment-type') ?? ''}|${cardEl.getAttribute('data-work-arrangement') ?? ''}|${cardEl.getAttribute('data-work-type') ?? ''}`;
+
+  return [encryptId, href, title, salary, city, company, tags.join(','), desc, workAttrs].join('§');
+}
 function queryFirstText(root: ParentNode, selectors: string[]): string | null {
   for (const sel of selectors) {
     const node = root.querySelector(sel);
@@ -213,6 +270,7 @@ export function extractCandidateFromCardElement(
   const { companyName, recruiterName: recruiterRaw } = extractCompanyAndRecruiter(cardEl);
   const description = queryFirstText(cardEl, [
     '.job-card-footer .info-desc',
+    '.info-desc',
     '.job-desc',
     '[data-field="desc"]'
   ]);
@@ -300,11 +358,23 @@ export function extractCandidateFromCardElement(
   if (skills.length === 0) missingFields.push('技能标签');
   if (!description) missingFields.push('岗位职责摘要');
 
+  const detailUrl = extractJobCardDetailUrl(cardEl);
+  const contentDigest = computeNativeJobCardDigest(cardEl);
+
   const identity = extractJobCardIdentity(cardEl, {
     title,
     companyName,
-    recruiterName
+    recruiterName,
+    locationText: city,
+    salaryText: rawSalaryCandidate,
+    experienceText
   });
+
+  // 在原生卡片上写入稳定关联键属性，便于页面重渲染核对与点击聚焦定位（不改变任何原生文本或样式）
+  const lookupKey = identity.id ?? identity.sessionKey ?? `ephemeral:order_${originalOrder}`;
+  if (cardEl.getAttribute('data-jobshield-job-key') !== lookupKey) {
+    cardEl.setAttribute('data-jobshield-job-key', lookupKey);
+  }
 
   return {
     identity,
@@ -324,6 +394,8 @@ export function extractCandidateFromCardElement(
     description,
     recruiterName,
     recruiterTitle,
+    detailUrl,
+    contentDigest,
     originalOrder,
     missingFields
   };
