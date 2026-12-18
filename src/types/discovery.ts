@@ -1,0 +1,109 @@
+import type { ContentIdentity, FilterAction, RiskLevel } from './risk';
+
+export type WorkType = 'full_time' | 'part_time' | 'internship' | 'remote';
+
+export type SortMode =
+  | 'platform_default'
+  | 'match_first'
+  | 'salary_first'
+  | 'quality_first'
+  | 'low_risk_first';
+
+export interface DimensionWeights {
+  salary: number;
+  location: number;
+  roleTitle: number;
+  skills: number;
+  experience: number;
+  workType: number;
+  completeness: number;
+  keywords: number;
+}
+
+export interface UserPreferences {
+  /** 期望月薪下限（单位 K/月），未填写必须为 null，严禁擅自假设 */
+  expectedSalaryMin: number | null;
+  /** 期望月薪上限（单位 K/月），未填写必须为 null */
+  expectedSalaryMax: number | null;
+  expectedCities: string[];
+  targetRoles: string[];
+  workTypes: WorkType[];
+  /** 期望工作经验标签，例如 '应届' | '1-3年' | '3-5年' | '5-10年' | '不限' */
+  experienceRequirement: string | null;
+  excludedIndustries: string[];
+  focusKeywords: string[];
+  excludedKeywords: string[];
+  weights: DimensionWeights;
+}
+
+export interface ParsedSalary {
+  minK: number;
+  maxK: number;
+  months: number;
+  unit: 'month_k' | 'day' | 'hour' | 'unknown';
+  raw: string;
+}
+
+/**
+ * 严格来自当前已加载真实页面 DOM 的候选岗位，缺失字段保持 null，禁止自动脑补
+ */
+export interface JobCandidate {
+  identity: ContentIdentity;
+  title: string | null;
+  salaryText: string | null;
+  parsedSalary: ParsedSalary | null;
+  city: string | null;
+  experienceText: string | null;
+  educationText: string | null;
+  workType: WorkType | null;
+  companyName: string | null;
+  industry: string | null;
+  companyScale: string | null;
+  skills: string[];
+  description: string | null;
+  recruiterName: string | null;
+  recruiterTitle: string | null;
+  originalOrder: number;
+  missingFields: string[];
+}
+
+export interface JobQualityAssessment {
+  jobQualityScore: number;
+  completenessRatio: number;
+  presentFields: string[];
+  missingFields: string[];
+  strengths: string[];
+  weaknesses: string[];
+}
+
+export interface DimensionScoreDetail {
+  dimension: keyof DimensionWeights;
+  label: string;
+  /** 用户是否主动配置了该项偏好 */
+  configured: boolean;
+  /** 当前页面可见数据中是否包含该字段 */
+  dataAvailable: boolean;
+  score: number | null;
+  reason: string;
+}
+
+/**
+ * 三分离评估结果：jobMatchScore / jobQualityScore / jobRiskScore 严格独立
+ */
+export interface JobDiscoveryAssessment {
+  candidate: JobCandidate;
+  /** 用户未配置任何偏好时为 null，绝不捏造默认匹配分 */
+  jobMatchScore: number | null;
+  salaryMatchScore: number | null;
+  jobQualityScore: number;
+  jobRiskScore: number;
+  riskAction: FilterAction;
+  riskLevel: RiskLevel;
+  hasConfiguredPreferences: boolean;
+  excludedHit: string | null;
+  dimensionDetails: DimensionScoreDetail[];
+  matchReasons: string[];
+  recommendationReasons: string[];
+  riskWarnings: string[];
+  qualityAssessment: JobQualityAssessment;
+}

@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "JobShield - 智能招聘拦截与优质岗位发现",
+  "version": "1.0.0",
+  "description": "本地识别 BOSS 直聘高风险招聘诈骗与骚扰招呼，支持可恢复拦截与三分离优质岗位本地发现排序（Balanced Mode）。",
+  "permissions": ["storage"],
+  "host_permissions": ["https://*.zhipin.com/*"],
+  "background": {
+    "service_worker": "service-worker.js"
+  },
+  "action": {
+    "default_title": "JobShield 控制中心",
+    "default_popup": "src/ui/panel/index.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://*.zhipin.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

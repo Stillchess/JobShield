@@ -1,0 +1,21 @@
+{
+  "name": "jobshield",
+  "version": "1.0.0",
+  "description": "JobShield - 智能招聘风险拦截与优质岗位发现 Chrome 扩展 (Balanced Mode V1.0)",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "build": "tsc --noEmit && node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.278",
+    "@types/node": "^20.17.10",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.8"
+  }
+}
